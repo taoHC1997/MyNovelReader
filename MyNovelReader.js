@@ -2,7 +2,7 @@
 // @name           My Novel Reader
 // @name:zh-CN     小说阅读脚本
 // @name:zh-TW     小說閱讀腳本
-// @version        6.5.1
+// @version        6.5.2
 // @namespace      https://github.com/ywzhaiqi
 // @author         ywzhaiqi
 // @contributor    Roger Au, shyangs, JixunMoe、akiba9527 及其他网友
@@ -515,6 +515,7 @@
       "隐藏设置按钮": "隱藏設定按鈕",
       "强制手动启用": "強制手動啟用",
       "调用阅读器": "調用閱讀器",
+      "退出阅读模式": "離開閱讀模式",
       "自定义样式": "自訂樣式",
       "界面语言": "介面語言",
       "打开目录": "開啟本書目錄頁",
@@ -5161,12 +5162,22 @@
 
   var App$1 = {
       isEnabled: false,
+      oArticles: [],
       parsedPages: {},
       pageNum: 1,
       paused: false,
       curPageUrl: location.href,
       requestUrl: null,
       iframe: null,
+      // 与 UI 同理：阅读模式未启动时这些缓存为空，保证菜单里的设置面板可安全调用
+      $chapterList: $(),
+      $content: $(),
+      $doc: $(),
+      $loading: $(),
+      $menu: $(),
+      $menuBar: $(),
+      $menuHeader: $(),
+      $preferencesBtn: $(),
       remove: [],
       // 滚动激活相关
       curFocusElement: null,
@@ -5414,6 +5425,7 @@
           App$1.isTheEnd = parser.isTheEnd;
 
           App$1.isEnabled = true;
+          Menu.refresh();
           UI.addButton();
 
           // // 如果已经把当前焦点链接添加到历史记录，则滚动到顶部
@@ -5506,11 +5518,12 @@
               GM_setValue("auto_enable", false);
               L_setValue("mynoverlreader_disable_once", true);
 
-              location.href = App$1.activeUrl;
+              location.href = App$1.activeUrl || App$1.curPageUrl;
           } else {
               GM_setValue("auto_enable", true);
               L_removeValue("mynoverlreader_disable_once");
               App$1.isEnabled = true;
+              Menu.refresh();
               App$1.launch();
           }
       },
@@ -5625,8 +5638,6 @@
               event.preventDefault();
               UI.preferencesShow();
           });
-
-          GM_registerMenuCommand("小说阅读脚本设置".uiTrans(), UI.preferencesShow.bind(UI));
       },
       registerKeys: function() {
           key('enter', function(event) {
@@ -6044,6 +6055,11 @@
         </div>\
         '.uiTrans(),
       skins: {},
+      // 阅读模式未启动时这些元素不存在，使用空 jQuery 对象让设置面板在任意页面都可安全打开
+      $menu: $(),
+      $content: $(),
+      $preferencesBtn: $(),
+      menu_list_hiddden: false,
 
       init: function(){
           UI.refreshMainStyle();
@@ -6168,6 +6184,7 @@
           }
       },
       addButton: function(){
+          $('.readerbtn').remove();
           GM_addStyle('\
             .readerbtn {\
                 position: fixed;\
@@ -6248,10 +6265,18 @@
 
           UI._loadBlocker();
 
+          // 设置面板现在可从油猴菜单在任意页面打开，样式限定在面板内，避免影响原网页
+          var scopedCss = Res.preferencesCSS.replace(/(^|})\s*([^{}]+)\s*\{/g, function(match, brace, selector) {
+              var scoped = selector.split(',').map(function(s) {
+                  return '#reader_preferences ' + s.trim();
+              }).join(',');
+              return brace + '\n' + scoped + ' {';
+          });
+
           UI.$prefs = $('<div id="reader_preferences">')
               .css('cssText', 'position:fixed; top:12%; left:30%; width:500px; z-index:300000;')
               .append(
-                  $('<style>').text(Res.preferencesCSS))
+                  $('<style>').text(scopedCss))
               .append(
                   $('<div class="body">').html(Res.preferencesHTML))
               .appendTo('body');
@@ -6316,7 +6341,7 @@
           }
           $skin.val(Setting.skin_name).change(function(){
               var key = $(this).find("option:selected").text();
-              UI.refreshSkinStyle(key);
+              if (UI.$content.length) UI.refreshSkinStyle(key);
               Setting.skin_name = key;
           });
 
@@ -6448,7 +6473,7 @@
 
           var skinName = $form.find("#skin").find("option:selected").text();
           Setting.skin_name = skinName;
-          UI.refreshSkinStyle(skinName);
+          if (UI.$content.length) UI.refreshSkinStyle(skinName);
 
           Setting.font_family = $form.find("#font-family").get(0).value;
           UI.$content.css("font-family", Setting.font_family);
@@ -6467,7 +6492,7 @@
           Setting.hide_preferences_button = $form.find("#hide-preferences-button").get(0).checked;
 
           var css = $form.find("#extra_css").get(0).value;
-          UI.refreshExtraStyle(css);
+          if (UI.$content.length) UI.refreshExtraStyle(css);
           Setting.extra_css = css;
 
           Setting.customSiteinfo = $form.find("#custom_siteinfo").get(0).value;
@@ -6491,9 +6516,9 @@
               UI._rules = rules;
           }
 
-          // 重新载入样式
+          // 重新载入样式（阅读模式未启动时只保存设置，不给原页面注入阅读样式）
           UI.cleanPreview();
-          UI.refreshMainStyle();
+          if (UI.$content.length) UI.refreshMainStyle();
 
           UI.hide();
       },
@@ -6915,6 +6940,53 @@
   };
 
   toggleConsole(Setting.debug);
+
+  // 油猴扩展菜单：设置与阅读模式开关始终可见，不依赖阅读模式是否已启动
+  var Menu = {
+      toggleHandle: null,
+
+      register: function() {
+          if (typeof GM_registerMenuCommand !== 'function') return;
+
+          GM_registerMenuCommand("小说阅读脚本设置".uiTrans(), function() {
+              UI.preferencesShow();
+          });
+
+          try {
+              Menu.toggleHandle = GM_registerMenuCommand(
+                  App$1.isEnabled ? "退出阅读模式".uiTrans() : "调用阅读器".uiTrans(),
+                  function() { Menu.toggle(); }
+              );
+          } catch (e) {
+              console.warn('注册阅读模式菜单命令失败', e);
+          }
+          Menu.refresh();
+      },
+
+      refresh: function() {
+          if (!Menu.toggleHandle) return;
+          try {
+              Menu.toggleHandle.textContent = App$1.isEnabled
+                  ? "退出阅读模式".uiTrans()
+                  : "调用阅读器".uiTrans();
+          } catch (e) {
+              // 部分脚本管理器不支持动态修改菜单文字，保留初始文字
+          }
+      },
+
+      toggle: function() {
+          if (document.readyState === 'loading') {
+              document.addEventListener('DOMContentLoaded', function onReady() {
+                  document.removeEventListener('DOMContentLoaded', onReady);
+                  Menu.toggle();
+              });
+              return;
+          }
+          App$1.toggle();
+      }
+  };
+
+  Menu.register();
 
   document.addEventListener('DOMContentLoaded', () => {
     if (location.host.indexOf('booklink.me') > -1) {
