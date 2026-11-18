@@ -2,7 +2,7 @@
 // @name           My Novel Reader
 // @name:zh-CN     小说阅读脚本
 // @name:zh-TW     小說閱讀腳本
-// @version        6.5.3
+// @version        6.5.4
 // @namespace      https://github.com/ywzhaiqi
 // @author         ywzhaiqi
 // @contributor    Roger Au, shyangs, JixunMoe、akiba9527 及其他网友
@@ -28,6 +28,8 @@
 // @require        https://greasyfork.org/scripts/2672-meihua-cn2tw/code/Meihua_cn2tw.js?version=7375
 
 // @connect        www.qidian.com
+// @connect        www.suduguu.com
+// @connect        suduguu.com
 
 // @include        https://www.suduguu.com/*/*
 // @include        https://www.qidian.com/chapter/*
@@ -3007,6 +3009,8 @@
         nextSelector: ".prenext a:contains('下一页'), .prenext a:contains('下一章')",
         prevSelector: ".prenext a:contains('上一页'), .prenext a:contains('上一章')",
         indexSelector: ".prenext a:contains('目录')",
+        // 本站分页是 /4509600-2.html，通用规则不认 -数字 形式，会误判为末页
+        nextUrlCompare: /^https?:\/\/(?:www\.)?suduguu\.com\/\d+\/\d+(?:-\d+)?\.html/i,
     },
 
   ];
@@ -4444,6 +4448,10 @@
           this.prevUrl = url || '';
           return url;
       },
+      isNextUrlTypeChanged: function(url) {
+          var nextUrlCompare = this.info.nextUrlCompare || Rule.nextUrlCompare;
+          return nextUrlCompare.test(this.prevUrl) && !nextUrlCompare.test(url);
+      },
       checkNextUrl: function(url){
           if (this.info.checkSection) {
               if (/\/\d+_\d+\.html$/.test(this.curPageUrl)) {
@@ -4474,7 +4482,7 @@
                   return false
               case url === this.curPageUrl:
                   return false
-              case Rule.nextUrlCompare.test(this.prevUrl) && !Rule.nextUrlCompare.test(url):
+              case this.isNextUrlTypeChanged(url):
                   return false
               default:
                   return true
