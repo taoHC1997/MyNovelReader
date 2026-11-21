@@ -2,7 +2,7 @@
 // @name           My Novel Reader
 // @name:zh-CN     小说阅读脚本
 // @name:zh-TW     小說閱讀腳本
-// @version        6.5.7
+// @version        6.5.8
 // @namespace      https://github.com/ywzhaiqi
 // @author         ywzhaiqi
 // @contributor    Roger Au, shyangs, JixunMoe、akiba9527 及其他网友
@@ -5327,6 +5327,7 @@
               case Setting.booklink_enable && /booklink\.me/.test(referrer):
                   return true;
               case Setting.getDisableAutoLaunch():
+                  C.log('自动启动被「强制手动启用」设置拦截');
                   return false;
               // 网站记忆优先于原来的全局开关，实现“同一网站记住上次选择”
               case siteChoice === true:
@@ -5484,6 +5485,8 @@
           App$1.isTheEnd = parser.isTheEnd;
 
           App$1.isEnabled = true;
+          // 只要真正进入了阅读模式，就记住这个网站的选择（覆盖页面按钮、菜单、readx 等各条入口）
+          SiteMode.set(true);
           Menu.refresh();
           UI.addButton();
 
@@ -5580,8 +5583,7 @@
 
               location.href = App$1.activeUrl || App$1.curPageUrl;
           } else {
-              // 记住当前网站的选择：之后打开这个网站自动进入阅读模式
-              SiteMode.set(true);
+              // 成功后由 launch 写入站点记忆，避免解析失败时记成“开”
               L_removeValue("mynoverlreader_disable_once");
               App$1.isEnabled = true;
               Menu.refresh();
