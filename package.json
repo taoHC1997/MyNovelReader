@@ -1,0 +1,17 @@
+{
+  "name": "my-novel-reader-extension",
+  "version": "7.0.0",
+  "private": true,
+  "description": "小说阅读模式浏览器扩展（Chrome / Edge，Manifest V3）",
+  "scripts": {
+    "build": "node build/build.mjs"
+  },
+  "license": "GPL-3.0",
+  "dependencies": {
+    "jquery": "^2.2.4",
+    "vue": "^2.2.6"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

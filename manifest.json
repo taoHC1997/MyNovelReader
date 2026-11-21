@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "My Novel Reader",
+  "version": "7.0.0",
+  "description": "小说阅读模式：统一阅读样式、去广告、段落整理、自动下一页。支持站点规则自定义。",
+  "minimum_chrome_version": "109",
+  "permissions": ["storage", "scripting", "tabs"],
+  "host_permissions": ["*://*/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "小说阅读模式",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}
