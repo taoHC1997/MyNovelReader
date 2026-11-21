@@ -60,6 +60,15 @@ function scheduleFlush() {
     flushTimer = setTimeout(flush, 120);
 }
 
+/** 关键写入（站点记忆）后立刻落盘，避免紧接着的页面跳转把定时器掐掉 */
+export function flushNow() {
+    if (flushTimer) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+    }
+    flush();
+}
+
 /** 配置就绪信号：reader 必须等它 resolve 后再启动，否则读到的全是默认值 */
 export const ready = loadCache();
 
@@ -98,7 +107,16 @@ export function GM_deleteValue(key) {
 export function GM_addStyle(css) {
     const style = document.createElement('style');
     style.textContent = css;
-    (document.head || document.documentElement).appendChild(style);
+
+    // document_start 阶段 <head> 可能还没建好
+    const host = document.head || document.documentElement;
+    if (host) {
+        host.appendChild(style);
+    } else {
+        document.addEventListener('DOMContentLoaded', () => {
+            (document.head || document.documentElement).appendChild(style);
+        }, { once: true });
+    }
     return style;
 }
 
@@ -183,10 +201,10 @@ export function GM_getResourceURL(name) {
     return '';
 }
 
-/** 页面内面板上的"完整设置"按钮走这里 */
+/** 页面内面板上的"完整设置"按钮走这里：内容脚本调不到 openOptionsPage，交给后台 */
 export function openOptionsPage() {
-    if (IS_CHROME && chrome.runtime.openOptionsPage) {
-        chrome.runtime.openOptionsPage();
+    if (IS_CHROME) {
+        chrome.runtime.sendMessage({ type: 'mnr:open-options' });
         return;
     }
     window.open('options.html', '_blank');

@@ -13,7 +13,7 @@ export const tpl_preferencesHTML = `
         <div id="setting_table1">
             <div class="form-row">
                 <label>皮肤 <select id="skin"></select></label>
-                <label>字体 <input type="textbox" id="font-family" style="min-width:200px;"/></label>
+                <label>字体 <select id="font-family" style="min-width:170px;"></select></label>
             </div>
             <div class="form-row">
                 <label>字号 <input type="textbox" id="font-size" name="font-size" size="6"/></label>

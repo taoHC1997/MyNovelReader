@@ -6,6 +6,8 @@
  * 里加一层解析，收益只是"看起来整齐"，风险却是全局的。
  */
 
+import { FONT_OPTIONS } from './fonts.js';
+
 export const SKIN_NAMES = [
     '缺省皮肤', '暗色皮肤', '白底黑字', '夜间模式', '夜间模式1', '夜间模式2',
     '夜间模式（多看）', '橙色背景', '绿色背景', '绿色背景2', '蓝色背景',
@@ -19,7 +21,14 @@ export const SECTIONS = [
         desc: '控制阅读模式下的字体、排版与配色，保存后刷新页面生效。',
         fields: [
             { key: 'skin_name', label: '皮肤', type: 'select', def: '缺省皮肤', options: SKIN_NAMES },
-            { key: 'font_family', label: '字体', type: 'text', def: '微软雅黑,宋体,黑体,楷体', wide: true, hint: 'CSS font-family 写法，逗号分隔' },
+            {
+                key: 'font_family',
+                label: '阅读字体',
+                type: 'select',
+                def: FONT_OPTIONS[0].value,
+                options: FONT_OPTIONS,
+                hint: '只影响阅读界面的正文，不改动原网页字体',
+            },
             { key: 'font_size', label: '字号', type: 'text', def: '18px', hint: '如 18px、1.2em' },
             { key: 'text_line_height', label: '行高', type: 'text', def: '2em', hint: '如 2em、1.8' },
             { key: 'content_width', label: '行宽', type: 'text', def: '800px', hint: '正文最大宽度' },

@@ -10,11 +10,12 @@ import $ from 'jquery';
 import Vue from 'vue/dist/vue.runtime.esm.js';
 import { _, key, unsafeWindow, exportFunction } from './shim.js';
 import {
-    ready, GM_addStyle, GM_getValue, GM_setValue, GM_info, GM_openInTab,
+    ready, flushNow, GM_addStyle, GM_getValue, GM_setValue, GM_info, GM_openInTab,
     GM_registerMenuCommand, GM_setClipboard, GM_xmlhttpRequest, GM_getResourceURL,
     openOptionsPage,
 } from './bridge.js';
 import { sites } from './rules.js';
+import { FONT_OPTIONS } from './fonts.js';
 import { tpl_mainCss, tpl_preferencesHTML, tpl_preferencesCSS, tpl_mainHtml } from './templates.js';
 
 // 下面内联的 jQuery Easing 插件按全局 jQuery 编写，补上全局别名（内容脚本隔离世界内）
@@ -33,7 +34,16 @@ window.jQuery = window.$ = $;
       style.setAttribute('class', 'noRemove');
 
       style.innerHTML = css;
-      document.head.appendChild(style);
+
+      // 内容脚本跑在 document_start，此时 <head> 还不存在，直接 appendChild 会让整段模块求值中断
+      var host = document.head || document.documentElement;
+      if (host) {
+          host.appendChild(style);
+      } else {
+          document.addEventListener('DOMContentLoaded', function () {
+              (document.head || document.documentElement).appendChild(style);
+          }, { once: true });
+      }
       return css;
   }
 
@@ -2510,6 +2520,8 @@ window.jQuery = window.$ = $;
       },
       set: function (enabled, host) {
           GM_setValue(SiteMode.key(host), !!enabled);
+          // 立即落盘：退出阅读模式后紧接着 location.href 跳转，节流写会丢
+          flushNow();
           L_setValue(SiteMode.LS_KEY, enabled ? '1' : '0');
           C.log('阅读模式记忆：' + SiteMode.normalizeHost(host) + ' = ' + (enabled ? '开' : '关'));
       }
@@ -3644,7 +3656,7 @@ window.jQuery = window.$ = $;
           var meta = document.createElement("meta");
           meta.setAttribute("name", "viewport");
           meta.setAttribute("content", "width=device-width, initial-scale=1");
-          document.head.appendChild(meta);
+          (document.head || document.documentElement).appendChild(meta);
       },
       preferencesShow: function(event){
           if($("#reader_preferences").length){
@@ -3690,7 +3702,19 @@ window.jQuery = window.$ = $;
           $form.find("#hide-menu-list").get(0).checked = Setting.menu_list_hiddden;
           $form.find("#hide-footer-nav").get(0).checked = Setting.hide_footer_nav;
 
-          $form.find("#font-family").get(0).value = Setting.font_family;
+          // 字体：下拉选常见中文字体，值仍是 CSS font-family
+          var $font = $form.find("#font-family");
+          FONT_OPTIONS.forEach(function(item){
+              $("<option>").attr("value", item.value).text(item.label).appendTo($font);
+          });
+          if (Setting.font_family && !FONT_OPTIONS.some(function(f){ return f.value === Setting.font_family; })) {
+              $("<option>").attr("value", Setting.font_family).text("当前：" + Setting.font_family).appendTo($font);
+          }
+          $font.val(Setting.font_family);
+          $font.on("change", function(){
+              if (UI.$content.length) UI.$content.css("font-family", this.value);
+          });
+
           $form.find("#font-size").get(0).value = Setting.font_size;
           $form.find("#content_width").get(0).value = Setting.content_width;
           $form.find("#text_line_height").get(0).value = Setting.text_line_height;

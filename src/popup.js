@@ -47,24 +47,38 @@ function renderCommands(commands, enabled) {
 }
 
 function renderNotInjected() {
-    $('#status').textContent = '当前页面未加载阅读器';
+    $('#status').textContent = '这个站点还没启用阅读器';
     $('#body').innerHTML = `
-        <div class="empty">这个网站不在站点规则里，或规则被停用了。<br>
-        可以在设置里添加规则，也可以临时在当前页启用一次。</div>
-        <button class="cmd primary" id="inject">在当前页启用</button>`;
+        <div class="empty">该站点不在规则列表里，或规则被停用了。<br>
+        启用后会记住这个站点，以后打开自动注入。</div>
+        <button class="cmd primary" id="enable-site">在当前站点启用</button>`;
 
-    $('#inject').addEventListener('click', async () => {
+    $('#enable-site').addEventListener('click', async () => {
         const tab = await activeTab();
-        const resp = await sendToBackground({ type: 'mnr:inject-tab', tabId: tab.id });
-        if (!resp || !resp.ok) {
-            $('#status').textContent = '注入失败：' + ((resp && resp.error) || '未知原因');
+        if (!tab || !tab.id || !tab.url) {
+            $('#status').textContent = '拿不到当前标签页';
             return;
         }
+
+        const enabled = await sendToBackground({ type: 'mnr:enable-site', url: tab.url });
+        if (!enabled || !enabled.ok) {
+            $('#status').textContent = '启用失败：' + ((enabled && enabled.error) || '未知原因');
+            return;
+        }
+
+        $('#status').textContent = '已启用 ' + (enabled.siteName || '该站点') + '，正在载入…';
+
+        const injected = await sendToBackground({ type: 'mnr:inject-tab', tabId: tab.id });
+        if (!injected || !injected.ok) {
+            $('#status').textContent = '注入失败：' + ((injected && injected.error) || '未知原因');
+            return;
+        }
+
         // 等内容脚本初始化完再触发启动
         setTimeout(async () => {
             await sendToTab(tab.id, { type: 'mnr:toggle' });
             window.close();
-        }, 350);
+        }, 400);
     });
 }
 

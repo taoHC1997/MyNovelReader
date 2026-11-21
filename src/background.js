@@ -7,7 +7,7 @@
  *  3. popup 的手动注入 / 打开链接请求。
  */
 import { sites } from './rules.js';
-import { SITES_KEY, loadSitesConfig, collectMatches, resolveRules } from './sites.js';
+import { SITES_KEY, loadSitesConfig, collectMatches, resolveRules, ruleHosts } from './sites.js';
 
 const SCRIPT_ID = 'mnr-reader';
 const CONTENT_FILE = 'reader.js';
@@ -53,11 +53,55 @@ async function refreshContentScripts() {
     return { ok: true, count: matches.length };
 }
 
-chrome.runtime.onInstalled.addListener(() => { refreshContentScripts(); });
-chrome.runtime.onStartup.addListener(() => { refreshContentScripts(); });
+/** 串行化：卸载/注册不能并发跑，否则会撞 "duplicate id" */
+let refreshChain = Promise.resolve();
+function queueRefresh() {
+    refreshChain = refreshChain.then(refreshContentScripts, refreshContentScripts);
+    return refreshChain;
+}
+
+/**
+ * 把当前站点加入启用列表：
+ *  - 命中内置规则但被停用 → 重新启用
+ *  - 完全未知的站点 → 新增一条自定义规则（正文靠自动识别），下次打开即自动注入
+ */
+async function enableSite(url) {
+    let host = '';
+    try {
+        host = new URL(url).hostname.replace(/^www\./, '');
+    } catch (e) {
+        return { ok: false, error: '无法解析当前网址' };
+    }
+    if (!host) return { ok: false, error: '无法解析当前网址' };
+
+    const cfg = await loadSitesConfig();
+
+    const builtin = sites.find((r) => ruleHosts(r.url).some((h) => h.replace(/^www\./, '') === host));
+    if (builtin) {
+        cfg.disabled = cfg.disabled.filter((n) => n !== builtin.siteName);
+        await chrome.storage.local.set({ [SITES_KEY]: cfg });
+        await queueRefresh();
+        return { ok: true, siteName: builtin.siteName, action: 'enabled' };
+    }
+
+    if ((cfg.custom || []).some((r) => r.siteName === host)) {
+        return { ok: true, siteName: host, action: 'exists' };
+    }
+
+    cfg.custom = (cfg.custom || []).concat([{
+        siteName: host,
+        url: '^https?://(?:www\\.)?' + host.replace(/\./g, '\\.') + '/',
+    }]);
+    await chrome.storage.local.set({ [SITES_KEY]: cfg });
+    await queueRefresh();
+    return { ok: true, siteName: host, action: 'added' };
+}
+
+chrome.runtime.onInstalled.addListener(() => { queueRefresh(); });
+chrome.runtime.onStartup.addListener(() => { queueRefresh(); });
 
 chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && changes[SITES_KEY]) refreshContentScripts();
+    if (area === 'local' && changes[SITES_KEY]) queueRefresh();
 });
 
 /* ------------------------------ 跨域抓取 ------------------------------ */
@@ -92,8 +136,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             break;
 
         case 'mnr:refresh-sites':
-            refreshContentScripts().then(sendResponse);
+            queueRefresh().then(sendResponse);
             return true;
+
+        case 'mnr:enable-site':
+            enableSite(msg.url).then(sendResponse);
+            return true;
+
+        case 'mnr:open-options':
+            // 内容脚本没有 openOptionsPage，只能由后台打开
+            chrome.runtime.openOptionsPage();
+            sendResponse({ ok: true });
+            break;
 
         case 'mnr:inject-tab':
             chrome.scripting.executeScript({

@@ -125,11 +125,20 @@ function renderField(f) {
         case 'checkbox':
             control = `<label class="check"><input type="checkbox" data-key="${f.key}"${cur ? ' checked' : ''}></label>`;
             break;
-        case 'select':
-            control = `<select data-key="${f.key}" style="min-width:220px">${f.options
-                .map((o) => `<option value="${escapeHtml(o)}"${o === cur ? ' selected' : ''}>${escapeHtml(o)}</option>`)
+        case 'select': {
+            const opts = f.options.map((o) => (typeof o === 'string' ? { label: o, value: o } : o));
+            // 存的是旧值或自定义值时不丢，补一条选中项
+            if (cur && !opts.some((o) => o.value === cur)) opts.unshift({ label: '当前：' + cur, value: cur });
+
+            const select = `<select data-key="${f.key}" style="min-width:220px">${opts
+                .map((o) => `<option value="${escapeHtml(o.value)}"${o.value === cur ? ' selected' : ''}>${escapeHtml(o.label)}</option>`)
                 .join('')}</select>`;
+
+            control = f.key === 'font_family'
+                ? `${select}<span id="font-preview" style="margin-left:10px;font-size:14px;font-family:${escapeHtml(cur)}">春江潮水连海平</span>`
+                : select;
             break;
+        }
         case 'number':
             control = `<input type="number" data-key="${f.key}" value="${escapeHtml(cur)}" style="width:120px">`;
             break;
@@ -505,6 +514,12 @@ function bindEvents() {
 
         await chrome.storage.local.set({ [key]: value });
         state.all[key] = value;
+
+        if (key === 'font_family') {
+            const preview = document.querySelector('#font-preview');
+            if (preview) preview.style.fontFamily = value;
+        }
+
         toast('已保存');
     });
 
