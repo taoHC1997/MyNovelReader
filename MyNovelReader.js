@@ -2,7 +2,7 @@
 // @name           My Novel Reader
 // @name:zh-CN     小说阅读脚本
 // @name:zh-TW     小說閱讀腳本
-// @version        6.5.6
+// @version        6.5.7
 // @namespace      https://github.com/ywzhaiqi
 // @author         ywzhaiqi
 // @contributor    Roger Au, shyangs, JixunMoe、akiba9527 及其他网友
@@ -5183,6 +5183,7 @@
 
   // 按网站记忆阅读模式的选择：同一网站记住上次是否进入了阅读模式，不同网站互不影响
   var SiteMode = {
+      LS_KEY: 'mynoverlreader_reading_mode',
       normalizeHost: function (host) {
           var name = String(host || location.host || '').toLowerCase();
           return name.replace(/^www\./, '');
@@ -5194,12 +5195,19 @@
       get: function (host) {
           var val = GM_getValue(SiteMode.key(host));
           if (val === undefined || val === null || val === '') {
-              return null;
+              // GM 存储没有记录时，退回本站的 localStorage（localStorage 本身就按网站隔离）
+              var ls = L_getValue(SiteMode.LS_KEY);
+              if (ls === null || ls === undefined || ls === '') {
+                  return null;
+              }
+              return ls === '1' || ls === 'true';
           }
           return val === true || val === 'true';
       },
       set: function (enabled, host) {
           GM_setValue(SiteMode.key(host), !!enabled);
+          L_setValue(SiteMode.LS_KEY, enabled ? '1' : '0');
+          C.log('阅读模式记忆：' + SiteMode.normalizeHost(host) + ' = ' + (enabled ? '开' : '关'));
       }
   };
 
@@ -5307,6 +5315,8 @@
               referrer = document.referrer,
               // 上次在这个网站是否选择了阅读模式（未选择过为 null）
               siteChoice = SiteMode.get(locationHost);
+
+          C.log('自动启动判断：' + SiteMode.normalizeHost(locationHost) + ' 的记忆 = ' + siteChoice);
 
           switch (true) {
               case L_getValue("mynoverlreader_disable_once") == 'true':
@@ -5665,7 +5675,7 @@
           });
 
           App$1.$menuBar.click(function() {
-              UI.hideMenuList();
+              UI.hideMenuList(undefined, true);
           });
 
           App$1.$doc.on("mousedown", "#chapter-list div", function(event) {
@@ -5692,7 +5702,7 @@
 
           $("#menu-hide-btn").click(function(event) {
               event.preventDefault();
-              UI.hideMenuList(true);
+              UI.hideMenuList(true, true);
           });
       },
       registerKeys: function() {
@@ -5754,7 +5764,7 @@
           });
 
           key(Setting.hideMenuListKey, function(){
-              UI.hideMenuList();
+              UI.hideMenuList(undefined, true);
               return false;
           });
 
@@ -6173,7 +6183,7 @@
               navStyle.remove();
           }
       },
-      hideMenuList: function(hidden){
+      hideMenuList: function(hidden, persist){
           if(typeof(hidden) === "undefined"){
               hidden = !UI.menu_list_hiddden;
           }
@@ -6188,6 +6198,11 @@
           // 侧栏隐藏时把左侧细条变成可见的手柄，方便重新打开
           UI.$menuBar.toggleClass('menu-bar-visible', !!hidden);
           UI.menu_list_hiddden = hidden;
+
+          // 手动开关时写入设置，下次打开保持同样的状态；设置面板预览时不写入
+          if(persist){
+              Setting.menu_list_hiddden = hidden;
+          }
       },
       hidePreferencesButton: function(hidden) {
           hidden = _.isUndefined(hidden) ? Setting.hide_preferences_button : hidden;
