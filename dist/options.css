@@ -291,12 +291,27 @@ button.btn:disabled { opacity: .55; cursor: not-allowed; }
 
 .site-item .hosts {
     flex: 1;
+    min-width: 0;
     color: #9ca3af;
     font-size: 12px;
     font-family: ui-monospace, Consolas, monospace;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.site-item .hosts a {
+    color: var(--accent);
+    text-decoration: none;
+}
+
+.site-item .hosts a:hover { text-decoration: underline; }
+
+button.btn.tiny {
+    padding: 3px 10px;
+    font-size: 12px;
+    border-radius: 6px;
+    flex: 0 0 auto;
 }
 
 .site-item.off .name { color: #9ca3af; text-decoration: line-through; }

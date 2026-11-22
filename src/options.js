@@ -12,7 +12,7 @@ const MEM_PREFIX = 'reading_mode_by_site::';
 
 const state = {
     all: {},
-    sitesCfg: { disabled: [], custom: [] },
+    sitesCfg: { disabled: [], custom: [], removed: [] },
     tab: SECTIONS[0].id,
     siteView: 'list',
     search: '',
@@ -24,7 +24,7 @@ const TABS = SECTIONS
         {
             id: 'sites',
             title: '站点规则',
-            desc: '内置规则可单独启停。JSON 视图里改过的内置规则会存成同名覆盖项，不会污染内置数据。',
+            desc: '勾选启停、单条删除、批量导出。删除内置规则只会记进本地列表，可随时恢复；JSON 视图里改过的内置规则会存成同名覆盖项。',
         },
         {
             id: 'data',
@@ -161,11 +161,16 @@ function isDisabled(name) {
     return state.sitesCfg.disabled.indexOf(name) > -1;
 }
 
+function isRemoved(name) {
+    return (state.sitesCfg.removed || []).indexOf(name) > -1;
+}
+
 function siteRows() {
     const customNames = new Set(state.sitesCfg.custom.map((r) => r.siteName));
     const rows = [];
 
     sites.forEach((rule) => {
+        if (isRemoved(rule.siteName)) return;
         rows.push({
             name: rule.siteName,
             hosts: ruleHosts(rule.url),
@@ -182,6 +187,14 @@ function siteRows() {
     return rows;
 }
 
+/** 域名渲染成可点击链接，新标签页打开 */
+function hostLinks(hosts) {
+    if (!hosts.length) return '<span class="hosts">(无域名，仅正则匹配)</span>';
+    return `<span class="hosts">${hosts.map((h) => (
+        `<a href="https://${escapeHtml(h)}/" target="_blank" rel="noopener noreferrer">${escapeHtml(h)}</a>`
+    )).join(' ')}</span>`;
+}
+
 function renderSites() {
     const tabBtns = `<div class="seg">
         <button data-view="list" class="${state.siteView === 'list' ? 'active' : ''}">列表</button>
@@ -190,8 +203,9 @@ function renderSites() {
 
     const toolbar = `<div class="toolbar">
         ${tabBtns}
-        ${state.siteView === 'list' ? `<input type="text" id="site-search" value="${escapeHtml(state.search)}" placeholder="搜索站点名或域名" style="min-width:260px">` : ''}
+        ${state.siteView === 'list' ? `<input type="text" id="site-search" value="${escapeHtml(state.search)}" placeholder="搜索站点名或域名" style="min-width:240px">` : ''}
         <span class="spacer"></span>
+        <button class="btn" id="export-sites">导出规则</button>
         <button class="btn" id="refresh-inject">重新注册注入范围</button>
         <button class="btn primary" id="add-site">添加自定义规则</button>
     </div>`;
@@ -222,15 +236,20 @@ function renderSites() {
             return `<div class="site-item ${on ? '' : 'off'}">
                 <label class="check"><input type="checkbox" data-site="${escapeHtml(r.name)}"${on ? ' checked' : ''}></label>
                 <div class="name" title="${escapeHtml(r.name)}">${escapeHtml(r.name)}</div>
-                <div class="hosts">${escapeHtml(r.hosts.join('  ') || '(无域名，仅正则匹配)')}</div>
+                ${hostLinks(r.hosts)}
                 <span class="tag ${r.custom ? 'custom' : ''}">${r.custom ? '自定义' : '内置'}</span>
+                <button class="btn tiny danger" data-del="${escapeHtml(r.name)}" title="删除这条规则">删除</button>
             </div>`;
         }).join('')
         : '<div class="empty">没有匹配的站点规则</div>';
 
+    const removedCount = (state.sitesCfg.removed || []).length;
+
     return `${toolbar}
         <div class="site-list">${list}</div>
-        <div class="status">共 ${rows.length} 条${q ? '（已筛选）' : ''}，取消勾选即停用该站点。</div>`;
+        <div class="status">共 ${rows.length} 条${q ? '（已筛选）' : ''}，取消勾选即停用该站点，删除按钮把规则从列表移除。
+            ${removedCount ? `<button class="btn tiny" id="restore-removed" style="margin-left:8px">恢复已删除（${removedCount}）</button>` : ''}
+        </div>`;
 }
 
 function serializeRule(rule) {
@@ -248,6 +267,7 @@ function sitesToJson() {
     const arr = [];
 
     sites.forEach((rule) => {
+        if (isRemoved(rule.siteName)) return;
         const override = state.sitesCfg.custom.find((r) => r.siteName === rule.siteName);
         arr.push(Object.assign(serializeRule(override || rule), {
             enabled: !isDisabled(rule.siteName),
@@ -306,14 +326,16 @@ async function saveSitesJson() {
         custom.push(rule);
     }
 
-    await saveSitesConfig({ disabled, custom });
-    setSiteStatus(`已保存：${disabled.length} 条停用，${custom.length} 条自定义/覆盖`, false);
+    // 之前删掉的规则如果又出现在 JSON 里，说明要恢复它
+    const removed = (state.sitesCfg.removed || []).filter((name) => !arr.some((it) => it && it.siteName === name));
+
+    await saveSitesConfig({ disabled, custom, removed });
+    setSiteStatus(`已保存：${disabled.length} 条停用，${custom.length} 条自定义/覆盖，${removed.length} 条已删除`, false);
     toast('站点规则已保存');
     render();
 }
 
-function setSiteStatus(msg, isError) {
-    const box = $('#site-status');
+function setSiteStatus(msg, isError) {    const box = $('#site-status');
     if (box) {
         box.textContent = msg;
         box.style.color = isError ? '#dc2626' : '';
@@ -321,10 +343,45 @@ function setSiteStatus(msg, isError) {
     if (isError) toast(msg, true);
 }
 
+/** 删除单条规则：自定义规则直接移除，内置规则记入 removed（可恢复） */
+async function removeSite(name) {
+    const isBuiltin = sites.some((r) => r.siteName === name);
+    const tip = isBuiltin
+        ? `删除内置规则「${name}」？\n它会从列表移除、不再注入，可用「恢复已删除」找回。`
+        : `删除自定义规则「${name}」？\n删除后不可恢复。`;
+    if (!confirm(tip)) return;
+
+    const custom = state.sitesCfg.custom.filter((r) => r.siteName !== name);
+    const disabled = state.sitesCfg.disabled.filter((n) => n !== name);
+    const removed = (state.sitesCfg.removed || []).slice();
+    if (isBuiltin && removed.indexOf(name) < 0) removed.push(name);
+
+    await saveSitesConfig({ disabled, custom, removed });
+    render();
+    toast('已删除 ' + name);
+}
+
+/** 批量导出当前规则（与 JSON 视图同格式，可直接粘回导入） */
+function exportSites() {
+    const text = sitesToJson();
+    let count = 0;
+    try { count = JSON.parse(text).length; } catch (e) { /* 忽略 */ }
+
+    const blob = new Blob([text], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'mnr-site-rules.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    toast(`已导出 ${count} 条规则`);
+}
+
 async function saveSitesConfig(cfg) {
     state.sitesCfg = {
         disabled: cfg.disabled || [],
         custom: cfg.custom || [],
+        removed: cfg.removed || [],
     };
     await chrome.storage.local.set({ [SITES_KEY]: state.sitesCfg });
     await refreshInjection();
@@ -439,10 +496,32 @@ function bindEvents() {
                 siteName: ensureUniqueName({ siteName: name }, (n) => custom.some((r) => r.siteName === n)),
                 url,
             });
-            await saveSitesConfig({ disabled: state.sitesCfg.disabled, custom });
+            await saveSitesConfig({ disabled: state.sitesCfg.disabled, custom, removed: state.sitesCfg.removed });
             state.siteView = 'json';
             render();
             toast('已添加，可在 JSON 视图里补全选择器');
+            return;
+        }
+
+        if (e.target.id === 'export-sites') {
+            exportSites();
+            return;
+        }
+
+        const delBtn = e.target.closest('[data-del]');
+        if (delBtn) {
+            await removeSite(delBtn.dataset.del);
+            return;
+        }
+
+        if (e.target.id === 'restore-removed') {
+            await saveSitesConfig({
+                disabled: state.sitesCfg.disabled,
+                custom: state.sitesCfg.custom,
+                removed: [],
+            });
+            render();
+            toast('已恢复删除的内置规则');
             return;
         }
 
@@ -499,7 +578,7 @@ function bindEvents() {
             const name = siteBox.dataset.site;
             const disabled = state.sitesCfg.disabled.filter((n) => n !== name);
             if (!siteBox.checked) disabled.push(name);
-            await saveSitesConfig({ disabled, custom: state.sitesCfg.custom });
+            await saveSitesConfig({ disabled, custom: state.sitesCfg.custom, removed: state.sitesCfg.removed });
             render();
             return;
         }

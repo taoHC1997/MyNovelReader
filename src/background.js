@@ -79,6 +79,8 @@ async function enableSite(url) {
     const builtin = sites.find((r) => ruleHosts(r.url).some((h) => h.replace(/^www\./, '') === host));
     if (builtin) {
         cfg.disabled = cfg.disabled.filter((n) => n !== builtin.siteName);
+        // 之前删过的内置规则，重新启用时一并恢复
+        cfg.removed = (cfg.removed || []).filter((n) => n !== builtin.siteName);
         await chrome.storage.local.set({ [SITES_KEY]: cfg });
         await queueRefresh();
         return { ok: true, siteName: builtin.siteName, action: 'enabled' };

@@ -6,9 +6,9 @@
 
 export const SITES_KEY = 'sites_config';
 
-/** 内置规则的启停 + 用户自定义规则 */
+/** 内置规则的启停/删除 + 用户自定义规则 */
 export function emptySitesConfig() {
-    return { disabled: [], custom: [] };
+    return { disabled: [], custom: [], removed: [] };
 }
 
 export async function loadSitesConfig() {
@@ -18,6 +18,8 @@ export async function loadSitesConfig() {
         return {
             disabled: Array.isArray(cfg.disabled) ? cfg.disabled : [],
             custom: Array.isArray(cfg.custom) ? cfg.custom : [],
+            // 内置规则不能真的从代码里抹掉，删掉只是记在这里，列表与注入都跳过
+            removed: Array.isArray(cfg.removed) ? cfg.removed : [],
         };
     } catch (e) {
         return emptySitesConfig();
@@ -102,6 +104,7 @@ export function collectMatches(rules) {
  */
 export function resolveRules(builtin, cfg) {
     const disabled = new Set((cfg && cfg.disabled) || []);
+    const removed = new Set((cfg && cfg.removed) || []);
     const custom = (cfg && cfg.custom) || [];
     const customByName = new Map(custom.map((r) => [r.siteName, r]));
 
@@ -110,6 +113,7 @@ export function resolveRules(builtin, cfg) {
 
     builtin.forEach((rule) => {
         if (!rule || !rule.siteName) return;
+        if (removed.has(rule.siteName)) return;
         const override = customByName.get(rule.siteName);
         const effective = override || rule;
         if (disabled.has(effective.siteName)) return;
