@@ -1908,7 +1908,7 @@ window.jQuery = window.$ = $;
     if (!$messageDiv) {
         var iconHtml = '';
         if (noticeType === 'loading') {
-            iconHtml = '<i class="fa fa-spinner fa-pulse fa-3x fa-fw"></i>';
+            iconHtml = '<i class="mnr-spinner"></i>';
         }
 
         $messageDiv = $('<div id="message" class="noRemove">' + iconHtml + '<span id="content"></span></div>')
