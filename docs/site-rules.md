@@ -1,45 +1,131 @@
 # 站点规则说明（JSON 格式）
 
 阅读器靠「站点规则」判断：当前页面是不是小说章节页、正文在哪、下一页在哪。
-内置 173 条，可整套覆盖，也可以自己加。
+规则以**域名为主键**，一个域名下可以有多条规则（结构差异大的站点需要）。
 
-设置页路径：`设置 → 站点规则`。列表视图用于启停与删除，JSON 视图用于批量编辑。
+设置页路径：`设置 → 站点规则`。列表视图用于启停、删除、双击编辑；JSON 视图用于批量编辑与导入。
 
 ---
 
-## 一、规则存在哪
+## 一、主键与存储结构
 
-`chrome.storage.local` 的 `sites_config` 一个键，结构：
+`chrome.storage.local` 的 `sites_config` 一个键：
 
 ```json
 {
-  "disabled": ["顶点小说"],
-  "custom": [ { "siteName": "example.com", "url": "^https?://example\\.com/" } ],
-  "removed": ["23中文"]
+  "disabled": ["qidian.com"],
+  "custom": [ { "siteName": "速读谷", "url": "^https?://(?:www\\.)?suduguu\\.com/\\d+/\\d+\\.html", "contentSelector": ".con" } ],
+  "removed": ["78xs.com"]
 }
 ```
 
 | 字段 | 含义 |
 |---|---|
-| `disabled` | 停用的站点名。勾选框取消后写这里 |
-| `custom` | 用户自定义规则。与内置规则**同名**时覆盖内置规则 |
-| `removed` | 删除掉的内置规则名。内置数据在代码里，删不掉，只能记在这里让列表和注入都跳过 |
+| `disabled` | 停用的域名。列表里取消勾选写这里 |
+| `custom` | 用户自定义规则（扁平数组，每条仍是规则对象）。与内置域名相同即**整组覆盖**该域名的规则 |
+| `removed` | 删除掉的内置域名。内置数据在代码里，删不掉，只能记在这里让列表与注入都跳过 |
 
-三者都按 `siteName` 匹配，所以规则名要唯一。内置数据里有重名（如「全本小说网」两条），
-启停和删除会同时作用于同名规则。
+主键取规则 `url` 里能抠出的第一个域名，去掉 `www.`。所以 `https://www.example.com/...` 的主键是 `example.com`。
 
-## 二、一条规则的字段
+> 旧版本以站点名（`siteName`）作主键。读取配置时会自动迁移成域名并写回，不需要手动处理。
+
+## 二、导入 / 导出
+
+三种方式，结果都是写进 `custom`：
+
+| 方式 | 操作 |
+|---|---|
+| 文件导入 | 站点规则页 →「导入 JSON」→ 选 `.json` 文件。同域名会覆盖旧的自定义规则，并自动解除该域名的停用/删除标记 |
+| 粘贴 | 切到「JSON」视图，把内容贴进文本框 →「保存 JSON」 |
+| 手工添加 | 「添加域名」→ 输入域名 → 自动生成一条最宽松的规则并弹出编辑框 |
+
+导出：「导出规则」下载 `mnr-site-rules.json`，内容是**分组结构**（见下），可直接再导入。
+
+### 分组结构（导出 / 导入用）
+
+```json
+[
+  {
+    "host": "suduguu.com",
+    "enabled": true,
+    "builtin": false,
+    "rules": [ { "siteName": "速读谷", "url": "^https?://(?:www\\.)?suduguu\\.com/\\d+/\\d+(?:-\\d+)?\\.html", "contentSelector": ".con" } ]
+  }
+]
+```
+
+- `host`：主键，必须与规则 `url` 里的域名一致
+- `enabled`：`false` 等价于停用
+- `builtin`：仅导出时用于标记，导入时忽略
+- `rules`：该域名下的规则数组，可多条
+
+也兼容**扁平的规则数组**（每条只有 `url` 和选择器），导入时按 `url` 里的域名自动归组。
+
+### 本地 data 目录
+
+`data/` 存放个人维护的站点规则，**已加入 `.gitignore`，不进仓库**，克隆下来的项目里没有这些文件。
+在设置页用「导入 JSON」逐个导入即可。目前放了这 5 个：
+
+| 文件 | 站点 | 说明 |
+|---|---|---|
+| `data/zhuzhudao.com.json` | 猪猪岛小说 | 同一条规则同时匹配 .com 与 .cc |
+| `data/zhuzhudao.cc.json` | 猪猪岛小说（备用域名） | 内容与上面相同 |
+| `data/book.sfacg.com.json` | SF 轻小说 | |
+| `data/78xs.com.json` | 78 小说网 | 正文靠 iframe 加载 |
+| `data/suduguu.com.json` | 速读谷 | 分页地址形如 `4509600-2.html` |
+
+## 三、单条规则的完整字段示例
+
+一条规则把所有可写字段都带上，长这样（实际使用时只写需要的）：
+
+```json
+{
+  "siteName": "示例小说网",
+  "url": "^https?://(?:www\\.)?example\\.com/book/\\d+/\\d+\\.html",
+  "exclude": "^https?://(?:www\\.)?example\\.com/book/\\d+/?$",
+  "exampleUrl": "https://www.example.com/book/123/456.html",
+
+  "titleReg": "^(.*?)\\s+(第[^-]*?章[^-]*)-",
+  "titlePos": 0,
+  "titleSelector": ["h1.chapter-title", "最新章节|全文阅读"],
+  "chapterTitleReplace": "最新章节|全文阅读",
+  "bookTitleSelector": [".book-info h1 a", "最新章节"],
+  "bookTitleReplace": "全文阅读$",
+
+  "contentSelector": "#content, .chapter-content",
+  "contentRemove": ".ad, .recommend",
+  "contentReplace": { "本站.*?最快更新": "", "『(.)』": "$1" },
+  "contentHandle": true,
+
+  "nextSelector": "a:contains('下一章')",
+  "prevSelector": "a:contains('上一章')",
+  "indexSelector": "a:contains('目录')",
+  "nextUrlCompare": "^https?://(?:www\\.)?example\\.com/book/\\d+/\\d+\\.html",
+  "checkSection": false,
+  "nDelay": 0,
+  "useiframe": false,
+
+  "timeout": 0,
+  "mutationSelector": "#content",
+  "mutationChildText": "正在加载",
+  "mutationChildCount": 0,
+  "cleanSelector": ".toolbar, .comment",
+  "style": "#mynovelreader-content p { text-indent: 2em; }"
+}
+```
+
+## 四、字段说明
 
 ### 基础
 
 | 字段 | 类型 | 作用 |
 |---|---|---|
-| `siteName` | string，必填 | 唯一标识。启停、删除、覆盖都按它匹配 |
-| `url` | string（正则）**必填** | 匹配章节页地址。同时用于推导注入域名 |
+| `siteName` | string | 显示名，列表里展示用。已不作主键，重名无妨 |
+| `url` | string（正则）**必填** | 匹配章节页地址。同时用于推导主键与注入域名 |
 | `exclude` | string（正则） | 命中则不接管，用于排除同站的列表页/作者页 |
-| `exampleUrl` | string | 示例地址，只作文档用途，不参与判断 |
+| `exampleUrl` | string | 示例地址，只作文档用途（旧字段名 `siteExample` 同义） |
 
-`url` 在 JSON 里写**正则的字符串形式**，内部按 `new RegExp(str, 'ig')` 处理，所以反斜杠要写两遍：
+`url` 写正则的**字符串形式**，内部按 `new RegExp(str, 'ig')` 处理，反斜杠要写两遍：
 
 ```json
 "url": "^https?://www\\.example\\.com/\\d+/\\d+\\.html"
@@ -53,17 +139,17 @@
 | `titlePos` | number，默认 0 | 指定哪个捕获组是书名 |
 | `titleSelector` | string 或 `[选择器, 替换正则]` | 直接从页面取章节标题，**优先级高于 `titleReg`** |
 | `chapterTitleReplace` | string（正则） | 从章节标题里删掉的尾巴，如站点名 |
-| `bookTitleSelector` | string 或 `[选择器, 替换正则]` | 取书名 |
+| `bookTitleSelector` | string 或 `[选择器, 替换正则]` | 取书名（`titleReg` 没拿到书名时才用） |
 | `bookTitleReplace` | string（正则） | 从书名里删掉的尾巴 |
 
-`titleReg` 的捕获组顺序：`titlePos` 默认 0，即**第 1 组是书名、第 2 组是章节名**；
-`titlePos: 1` 则反过来（第 2 组书名、第 1 组章节）。
+`titleReg` 捕获组顺序：`titlePos` 默认 0，即**第 1 组是书名、第 2 组是章节名**；
+`titlePos: 1` 则反过来。
 
 ```json
 { "titleReg": "^(.*?)\\s+(第[^-]*?章[^-]*)-", "titlePos": 0 }
 ```
 
-对应 `书名 第74章 自然-站点名`，得到书名「书名」、章节「第74章 自然」。
+匹配 `书名 第74章 自然-站点名`，得到书名「书名」、章节「第74章 自然」。
 
 ### 正文
 
@@ -74,17 +160,17 @@
 | `contentReplace` | 见下 | 正文文本清理规则 |
 | `contentHandle` | boolean，默认 true | 设 `false` 跳过内置的屏蔽字/拼音字修复 |
 
-`contentReplace` 支持三种写法：
+`contentReplace` 三种写法，可按顺序混用：
 
 ```json
-"contentReplace": "本站.*?最快更新"                          // 字符串 = 正则，命中的直接删除
-"contentReplace": ["广告一.*?完", "www\\.example\\.com"]     // 数组，逐条删除
-"contentReplace": { "『(.)』": "$1" }                        // 对象 = 正则 → 替换内容
+"contentReplace": "本站.*?最快更新"
+"contentReplace": ["广告一.*?完", "www\\.example\\.com"]
+"contentReplace": { "『(.)』": "$1" }
 ```
 
-数组里也可以混对象，按顺序执行。匹配一律 `i` + `g`。
+字符串 = 正则，命中直接删除；对象 = 正则 → 替换内容。匹配一律 `i` + `g`。
 
-数组里的字符串还支持一个简写：`\P` 代表「小说里常见的一类特殊符号」区间
+数组里的字符串支持简写 `\P`，代表小说里常见的特殊符号区间
 （`[\u2000-\u2FFF\u3004-\u303F\uFE00-\uFF60\uFFC0-\uFFFF]`），如 `"\\P?[樂乐]\\P文"`。
 
 ### 翻页
@@ -95,27 +181,26 @@
 | `prevSelector` | string | 上一页链接 |
 | `indexSelector` | string | 目录链接，用于侧边栏标题跳转 |
 | `nextUrlCompare` | string（正则） | 判断「下一页链接类型是否变了」，防止把章末的「下一章」误当同一章的分页 |
-| `checkSection` | boolean | 分页章节标记。`/数字_数字.html` 这类地址会被当成一节处理 |
+| `checkSection` | boolean | 分页章节标记，`/数字_数字.html` 这类地址会被当成一节处理 |
 | `nDelay` | number（ms） | 请求下一页前的延迟 |
-| `useiframe` | boolean | 用 iframe 加载下一页。适合有防盗链、正文靠 JS 渲染的站 |
+| `useiframe` | boolean | 用 iframe 加载下一页，适合有防盗链或正文靠 JS 渲染的站 |
 
-`nextUrlCompare` 的默认值是 `Rule.nextUrlCompare`，多数站点不用写。
-只有当分页地址格式特殊（如 `4509600-2.html`）且章末链接同形时，才需要给这条规则单独指定。
+`nextUrlCompare` 不填时用全局默认值。只有分页地址格式特殊（如 `4509600-2.html`）且章末链接同形时才需要单独写。
 
-### 启动时机与运行时钩子
+### 启动时机与清理
 
 | 字段 | 类型 | 作用 |
 |---|---|---|
 | `timeout` | number（ms） | 延迟启动，等页面自身脚本跑完 |
-| `mutationSelector` | string | 等该元素出现再解析（配合下面两个字段） |
-| `mutationChildText` | string | 该元素文本包含此串时才算就绪 |
-| `mutationChildCount` | number | 该元素子节点数不超过此值才算就绪 |
+| `mutationSelector` | string | 等该元素出现再解析 |
+| `mutationChildText` | string | 该元素文本包含此串时才认为就绪 |
+| `mutationChildCount` | number | 该元素子节点数不超过此值时才认为就绪 |
 | `cleanSelector` | string | 渲染后从页面移除的元素 |
 | `style` | string（CSS） | 进入阅读模式后额外注入的样式 |
 
 ### 仅内置规则可用（函数，JSON 存不下来）
 
-这些字段是函数，写不进 JSON。需要这类行为时改 `src/rules.js` 后重新构建：
+这些字段是函数，写不进 JSON。需要时改 `src/rules.js` 后重新构建：
 
 | 字段 | 签名 | 作用 |
 |---|---|---|
@@ -128,77 +213,36 @@
 | `getContent` | `() => string` | 完全自定义正文获取 |
 | `fixImage` | — | 历史字段，当前版本已不生效 |
 
-## 三、`url` 与注入范围的关系
+## 五、注入范围怎么来的
 
-扩展不是全站注入。后台会从每条规则的 `url` 里抠出域名，拼成 `*://host/*` 注册内容脚本。
-推导时做了这些处理：
+扩展不是全站注入。后台从每条规则的 `url` 抠出域名，拼成 `*://host/*` 注册内容脚本。推导规则：
 
 1. 展开分组交替：`(www|read)\.(qidian)\.com` → 每个子域都算
-2. 可选片段 `X?` 会产生两种变体：`www.ranwena?\.(cc|net)` → `ranwen` 与 `ranwena`
+2. 可选片段 `X?` 产生两种变体：`www.ranwena?\.(cc|net)` → `ranwen` 与 `ranwena`
 3. 自动补 `www.`：规则写 `suduguu.com`，同时注册 `www.suduguu.com`
 4. 只看 `://` 到第一个 `/` 之间的部分，路径里的 `xxx.html` 不会被误当域名
 
-所以：
+域名抠不出来的规则不会自动注入，需要用工具栏「在当前站点启用」手动注入一次。
 
-- 域名能抠出来 → 该站点打开即注入
-- 抠不出来（正则太绕）→ 不会自动注入，需用工具栏「在当前站点启用」手动注入一次，或补一条规则
-
-## 四、怎么加一条规则
-
-**方式一：让扩展自己加**
-
-工具栏图标 →「在当前站点启用」。命中内置规则但被停用则恢复启用；完全未知的站点会新增：
-
-```json
-{ "siteName": "example.com", "url": "^https?://(?:www\\.)?example\\.com/" }
-```
-
-只有 `siteName` 和 `url`，正文靠自动识别。多数小说站到这一步就能用。
-
-**方式二：手写**
-
-设置页 `站点规则 → JSON`，在数组里加一条：
-
-```json
-{
-  "siteName": "示例小说网",
-  "url": "^https?://www\\.example\\.com/book/\\d+/\\d+\\.html",
-  "titleReg": "^(.*?)_(.*?)_",
-  "contentSelector": "#chapterContent",
-  "contentRemove": ".ad, .recommend",
-  "nextSelector": "a:contains('下一章')",
-  "indexSelector": "a:contains('目录')"
-}
-```
-
-点「保存 JSON」即写入并刷新注入范围。
-
-**方式三：覆盖内置规则**
-
-JSON 视图里直接改某条内置规则的选择器，保存后会存成**同名自定义规则**（`custom` 里多一条），
-内置数据不动。想还原就删掉那条同名自定义规则。
-
-## 五、常见问题
+## 六、常见问题
 
 **改了规则没反应**
 
-1. 保存后需要**刷新页面**，内容脚本才按新规则跑
-2. 内置规则只改启用状态，字段改动要落成同名自定义规则才生效（点保存 JSON 时自动判断）
-3. 站点没被注入时，页面根本没有阅读器，先看「重新注册注入范围」返回的匹配数
+1. 保存后要**刷新页面**，内容脚本才按新规则跑
+2. 站点没被注入时页面根本没有阅读器，看「重新注册注入范围」返回的匹配数
+3. 内置规则被覆盖后，列表里会显示「已修改」，弹窗里可「还原内置」
+
+**双击站点名没反应**
+
+只有双击**站点名那一列**才会打开编辑弹窗；双击域名（链接）会打开网站。
 
 **保存 JSON 报错**
 
-顶层必须是数组，每条必须有 `siteName`；`url` 是字符串，不是 `/.../` 形式。
+顶层必须是数组；分组结构要有 `host` 与 `rules`，扁平结构每条要有 `url`；`url` 是字符串，不是 `/.../` 形式。
 
 **整站都不想要了**
 
-列表里点「删除」。自定义规则真删；内置规则进 `removed`，可用「恢复已删除」找回。
-
-**导出与导入**
-
-「导出规则」下载 `mnr-site-rules.json`，内容与 JSON 视图一致（含 `enabled` / `builtin` 标记），
-改完粘回 JSON 视图保存即可。注意导出只含规则，不含阅读样式等其它配置；
-整包迁移请用「数据」标签的「导出全部配置」。
+列表里点「删除」。自定义域名真删；内置域名进 `removed`，可用「恢复已删除」找回。
 
 **调试**
 

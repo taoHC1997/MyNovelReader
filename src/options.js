@@ -6,7 +6,7 @@
  */
 import { SECTIONS } from './settings-schema.js';
 import { sites } from './rules.js';
-import { SITES_KEY, loadSitesConfig, ruleHosts, ensureUniqueName } from './sites.js';
+import { SITES_KEY, loadSitesConfig, groupByHost, ruleKey, normalizeKey } from './sites.js';
 
 const MEM_PREFIX = 'reading_mode_by_site::';
 
@@ -157,42 +157,27 @@ function renderField(f) {
 
 /* ------------------------------ 站点规则 ------------------------------ */
 
-function isDisabled(name) {
-    return state.sitesCfg.disabled.indexOf(name) > -1;
+/* ------------------------------ 站点规则（域名主键） ------------------------------ */
+
+function isDisabled(host) {
+    return state.sitesCfg.disabled.indexOf(host) > -1;
 }
 
-function isRemoved(name) {
-    return (state.sitesCfg.removed || []).indexOf(name) > -1;
+function allGroups() {
+    return groupByHost(sites, state.sitesCfg).sort((a, b) => a.host.localeCompare(b.host));
 }
 
-function siteRows() {
-    const customNames = new Set(state.sitesCfg.custom.map((r) => r.siteName));
-    const rows = [];
-
-    sites.forEach((rule) => {
-        if (isRemoved(rule.siteName)) return;
-        rows.push({
-            name: rule.siteName,
-            hosts: ruleHosts(rule.url),
-            custom: customNames.has(rule.siteName),
-            builtin: true,
-        });
-    });
-
-    state.sitesCfg.custom.forEach((rule) => {
-        if (sites.some((b) => b.siteName === rule.siteName)) return;
-        rows.push({ name: rule.siteName, hosts: ruleHosts(rule.url), custom: true, builtin: false });
-    });
-
-    return rows;
+function groupName(g) {
+    const rule = g.custom[0] || g.builtin[0] || {};
+    return rule.siteName || g.host;
 }
 
-/** 域名渲染成可点击链接，新标签页打开 */
-function hostLinks(hosts) {
-    if (!hosts.length) return '<span class="hosts">(无域名，仅正则匹配)</span>';
-    return `<span class="hosts">${hosts.map((h) => (
-        `<a href="https://${escapeHtml(h)}/" target="_blank" rel="noopener noreferrer">${escapeHtml(h)}</a>`
-    )).join(' ')}</span>`;
+function groupRules(g) {
+    return g.custom.length ? g.custom : g.builtin;
+}
+
+function hostLink(host) {
+    return `<a href="https://${escapeHtml(host)}/" target="_blank" rel="noopener noreferrer">${escapeHtml(host)}</a>`;
 }
 
 function renderSites() {
@@ -203,11 +188,13 @@ function renderSites() {
 
     const toolbar = `<div class="toolbar">
         ${tabBtns}
-        ${state.siteView === 'list' ? `<input type="text" id="site-search" value="${escapeHtml(state.search)}" placeholder="搜索站点名或域名" style="min-width:240px">` : ''}
+        ${state.siteView === 'list' ? `<input type="text" id="site-search" value="${escapeHtml(state.search)}" placeholder="搜索域名或站点名" style="min-width:240px">` : ''}
         <span class="spacer"></span>
+        <button class="btn" id="import-sites">导入 JSON</button>
         <button class="btn" id="export-sites">导出规则</button>
         <button class="btn" id="refresh-inject">重新注册注入范围</button>
-        <button class="btn primary" id="add-site">添加自定义规则</button>
+        <button class="btn primary" id="add-site">添加域名</button>
+        <input type="file" id="import-sites-file" accept="application/json,.json" hidden>
     </div>`;
 
     if (state.siteView === 'json') {
@@ -224,21 +211,22 @@ function renderSites() {
     }
 
     const q = state.search.trim().toLowerCase();
-    const rows = siteRows().filter((r) => {
+    const rows = allGroups().filter((g) => {
         if (!q) return true;
-        return r.name.toLowerCase().indexOf(q) > -1
-            || r.hosts.some((h) => h.toLowerCase().indexOf(q) > -1);
+        return g.host.indexOf(q) > -1 || groupName(g).toLowerCase().indexOf(q) > -1;
     });
 
     const list = rows.length
-        ? rows.map((r) => {
-            const on = !isDisabled(r.name);
+        ? rows.map((g) => {
+            const on = !g.disabled;
+            const count = groupRules(g).length;
+            const status = g.custom.length ? (g.builtin.length ? '已修改' : '自定义') : '';
             return `<div class="site-item ${on ? '' : 'off'}">
-                <label class="check"><input type="checkbox" data-site="${escapeHtml(r.name)}"${on ? ' checked' : ''}></label>
-                <div class="name" title="${escapeHtml(r.name)}">${escapeHtml(r.name)}</div>
-                ${hostLinks(r.hosts)}
-                <span class="tag ${r.custom ? 'custom' : ''}">${r.custom ? '自定义' : '内置'}</span>
-                <button class="btn tiny danger" data-del="${escapeHtml(r.name)}" title="删除这条规则">删除</button>
+                <label class="check"><input type="checkbox" data-site="${escapeHtml(g.host)}"${on ? ' checked' : ''}></label>
+                <div class="name" data-edit="${escapeHtml(g.host)}" title="双击编辑该域名的规则 JSON">${escapeHtml(groupName(g))}</div>
+                <span class="hosts">${hostLink(g.host)}${count > 1 ? `<span class="rule-count">${count} 条</span>` : ''}</span>
+                ${status ? `<span class="tag ${g.builtin.length ? '' : 'custom'}">${status}</span>` : '<span class="tag">内置</span>'}
+                <button class="btn tiny danger" data-del="${escapeHtml(g.host)}" title="删除这个域名的全部规则">删除</button>
             </div>`;
         }).join('')
         : '<div class="empty">没有匹配的站点规则</div>';
@@ -247,7 +235,7 @@ function renderSites() {
 
     return `${toolbar}
         <div class="site-list">${list}</div>
-        <div class="status">共 ${rows.length} 条${q ? '（已筛选）' : ''}，取消勾选即停用该站点，删除按钮把规则从列表移除。
+        <div class="status">共 ${rows.length} 个域名${q ? '（已筛选）' : ''}。双击站点名可编辑该域名的规则 JSON，取消勾选即停用。
             ${removedCount ? `<button class="btn tiny" id="restore-removed" style="margin-left:8px">恢复已删除（${removedCount}）</button>` : ''}
         </div>`;
 }
@@ -262,80 +250,112 @@ function serializeRule(rule) {
     return out;
 }
 
+/** JSON 视图：以域名为单位，一个域名一组 */
 function sitesToJson() {
-    const originals = new Map(sites.map((r) => [r.siteName, r]));
-    const arr = [];
-
-    sites.forEach((rule) => {
-        if (isRemoved(rule.siteName)) return;
-        const override = state.sitesCfg.custom.find((r) => r.siteName === rule.siteName);
-        arr.push(Object.assign(serializeRule(override || rule), {
-            enabled: !isDisabled(rule.siteName),
-            builtin: true,
+    const arr = allGroups()
+        .filter((g) => !g.removed)
+        .map((g) => ({
+            host: g.host,
+            enabled: !g.disabled,
+            builtin: g.builtin.length > 0 && g.custom.length === 0,
+            rules: groupRules(g).map(serializeRule),
         }));
-    });
-
-    state.sitesCfg.custom.forEach((rule) => {
-        if (originals.has(rule.siteName)) return;
-        arr.push(Object.assign(serializeRule(rule), {
-            enabled: !isDisabled(rule.siteName),
-            builtin: false,
-        }));
-    });
-
     return JSON.stringify(arr, null, 2);
 }
 
+/**
+ * 把导入或粘贴的内容归一化成 [{host, rules}]。
+ * 同时接受两种写法：分组结构，以及扁平的规则数组（每条含 url）。
+ */
+function normalizeGroups(input) {
+    if (!Array.isArray(input)) throw new Error('顶层必须是数组');
+
+    // 扁平的规则数组：按 url 里的域名归组
+    if (input.length && !input[0].rules && (input[0].url || input[0].siteName)) {
+        const map = new Map();
+        input.forEach((rule) => {
+            if (!rule || !rule.url) return;
+            const host = ruleKey(rule);
+            if (!host) return;
+            if (!map.has(host)) map.set(host, []);
+            map.get(host).push(rule);
+        });
+        return [...map.entries()].map(([host, rules]) => ({ host, rules }));
+    }
+
+    return input
+        .filter((g) => g && g.host && Array.isArray(g.rules) && g.rules.length)
+        .map((g) => ({ host: normalizeKey(g.host), rules: g.rules }));
+}
+
+/** 按 host 写入 custom：先清掉该域名的旧自定义规则，再写入新的 */
+function withHostRules(host, rules) {
+    const custom = state.sitesCfg.custom.filter((r) => ruleKey(r) !== host);
+    rules.forEach((r) => custom.push(r));
+    return custom;
+}
+
 async function saveSitesJson() {
-    const text = $('#sites-json').value;
-    let arr;
+    let raw;
     try {
-        arr = JSON.parse(text);
-        if (!Array.isArray(arr)) throw new Error('顶层必须是数组');
+        raw = JSON.parse($('#sites-json').value);
     } catch (e) {
         setSiteStatus('JSON 解析失败：' + e.message, true);
         return;
     }
 
-    // 规则里存在重名站点，不能按名字比对；导出顺序与 sites 一致，按顺序核对
-    const disabled = [];
-    const custom = [];
-    let builtinIndex = 0;
-
-    for (const item of arr) {
-        if (!item || !item.siteName) continue;
-        const { enabled = true, builtin = false, ...rule } = item;
-
-        if (builtin) {
-            const original = sites[builtinIndex] && sites[builtinIndex].siteName === rule.siteName
-                ? sites[builtinIndex]
-                : sites.find((r) => r.siteName === rule.siteName);
-            builtinIndex += 1;
-
-            if (!enabled) {
-                disabled.push(rule.siteName);
-                continue;
-            }
-            if (!original) continue;
-            if (JSON.stringify(rule) !== JSON.stringify(serializeRule(original))) custom.push(rule);
-            continue;
-        }
-
-        if (!rule.url) continue;
-        if (!enabled) disabled.push(rule.siteName);
-        custom.push(rule);
+    let arr;
+    try {
+        arr = normalizeGroups(raw);
+    } catch (e) {
+        setSiteStatus('JSON 结构不对：' + e.message, true);
+        return;
     }
 
-    // 之前删掉的规则如果又出现在 JSON 里，说明要恢复它
-    const removed = (state.sitesCfg.removed || []).filter((name) => !arr.some((it) => it && it.siteName === name));
+    // enabled 标记只存在于分组结构里，按域名取出来
+    const enabledByHost = new Map();
+    if (Array.isArray(raw)) {
+        raw.forEach((item) => {
+            if (item && item.host) enabledByHost.set(normalizeKey(item.host), item.enabled !== false);
+        });
+    }
+
+    const builtinByHost = new Map();
+    sites.forEach((r) => {
+        const h = ruleKey(r);
+        if (!builtinByHost.has(h)) builtinByHost.set(h, []);
+        builtinByHost.get(h).push(r);
+    });
+
+    const disabled = [];
+    const custom = [];
+    const seen = new Set();
+
+    arr.forEach((g) => {
+        if (!g.rules.length) return;
+        seen.add(g.host);
+
+        if (enabledByHost.get(g.host) === false) disabled.push(g.host);
+
+        const builtinRules = builtinByHost.get(g.host) || [];
+        const sameAsBuiltin = builtinRules.length === g.rules.length
+            && JSON.stringify(builtinRules.map(serializeRule)) === JSON.stringify(g.rules);
+
+        // 内置域名且内容没改就不写 custom，避免产生一堆无意义的覆盖
+        if (!sameAsBuiltin) g.rules.forEach((r) => custom.push(r));
+    });
+
+    // JSON 里没出现的内置域名保留原来的删除标记；出现了就视为恢复
+    const removed = (state.sitesCfg.removed || []).filter((h) => !seen.has(h));
 
     await saveSitesConfig({ disabled, custom, removed });
-    setSiteStatus(`已保存：${disabled.length} 条停用，${custom.length} 条自定义/覆盖，${removed.length} 条已删除`, false);
+    setSiteStatus(`已保存：${seen.size} 个域名，${disabled.length} 个停用，${custom.length} 条自定义/覆盖`, false);
     toast('站点规则已保存');
     render();
 }
 
-function setSiteStatus(msg, isError) {    const box = $('#site-status');
+function setSiteStatus(msg, isError) {
+    const box = $('#site-status');
     if (box) {
         box.textContent = msg;
         box.style.color = isError ? '#dc2626' : '';
@@ -343,25 +363,27 @@ function setSiteStatus(msg, isError) {    const box = $('#site-status');
     if (isError) toast(msg, true);
 }
 
-/** 删除单条规则：自定义规则直接移除，内置规则记入 removed（可恢复） */
-async function removeSite(name) {
-    const isBuiltin = sites.some((r) => r.siteName === name);
+/** 删除一个域名的全部规则：自定义真删，内置记入 removed（可恢复） */
+async function removeSite(host) {
+    const g = allGroups().find((x) => x.host === host);
+    if (!g) return;
+
+    const isBuiltin = g.builtin.length > 0;
     const tip = isBuiltin
-        ? `删除内置规则「${name}」？\n它会从列表移除、不再注入，可用「恢复已删除」找回。`
-        : `删除自定义规则「${name}」？\n删除后不可恢复。`;
+        ? `删除内置站点「${groupName(g)}」（${host}）？\n它会从列表移除、不再注入，可用「恢复已删除」找回。`
+        : `删除自定义站点「${groupName(g)}」（${host}）？\n删除后不可恢复。`;
     if (!confirm(tip)) return;
 
-    const custom = state.sitesCfg.custom.filter((r) => r.siteName !== name);
-    const disabled = state.sitesCfg.disabled.filter((n) => n !== name);
+    const custom = state.sitesCfg.custom.filter((r) => ruleKey(r) !== host);
+    const disabled = state.sitesCfg.disabled.filter((h) => h !== host);
     const removed = (state.sitesCfg.removed || []).slice();
-    if (isBuiltin && removed.indexOf(name) < 0) removed.push(name);
+    if (isBuiltin && removed.indexOf(host) < 0) removed.push(host);
 
     await saveSitesConfig({ disabled, custom, removed });
     render();
-    toast('已删除 ' + name);
+    toast('已删除 ' + host);
 }
 
-/** 批量导出当前规则（与 JSON 视图同格式，可直接粘回导入） */
 function exportSites() {
     const text = sitesToJson();
     let count = 0;
@@ -374,7 +396,118 @@ function exportSites() {
     a.download = 'mnr-site-rules.json';
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 2000);
-    toast(`已导出 ${count} 条规则`);
+    toast(`已导出 ${count} 个域名`);
+}
+
+/** 导入 JSON：同域名覆盖，顺带解除停用与删除标记 */
+async function importSites(file) {
+    let groupsIn;
+    try {
+        const text = await file.text();
+        groupsIn = normalizeGroups(JSON.parse(text));
+    } catch (e) {
+        toast('导入失败：' + e.message, true);
+        return;
+    }
+    if (!groupsIn.length) {
+        toast('文件里没有可用规则', true);
+        return;
+    }
+
+    const hosts = groupsIn.map((g) => g.host);
+    const hostSet = new Set(hosts);
+
+    let custom = state.sitesCfg.custom.filter((r) => !hostSet.has(ruleKey(r)));
+    groupsIn.forEach((g) => g.rules.forEach((r) => custom.push(r)));
+
+    await saveSitesConfig({
+        disabled: state.sitesCfg.disabled.filter((h) => !hostSet.has(h)),
+        removed: (state.sitesCfg.removed || []).filter((h) => !hostSet.has(h)),
+        custom,
+    });
+    render();
+    toast(`已导入 ${groupsIn.length} 个域名：${hosts.slice(0, 3).join(', ')}${hosts.length > 3 ? '…' : ''}`);
+}
+
+/* ------------------------------ 单条规则编辑弹窗 ------------------------------ */
+
+function closeRuleEditor() {
+    const box = $('#rule-editor');
+    if (box) box.remove();
+}
+
+function openRuleEditor(host) {
+    const g = allGroups().find((x) => x.host === host);
+    if (!g) return;
+
+    const rules = groupRules(g).map(serializeRule);
+    const hasOverride = g.custom.length > 0 && g.builtin.length > 0;
+
+    closeRuleEditor();
+    const box = document.createElement('div');
+    box.id = 'rule-editor';
+    box.innerHTML = `
+        <div class="modal-mask"></div>
+        <div class="modal">
+            <div class="modal-head">
+                <div>
+                    <div class="modal-title">${escapeHtml(groupName(g))}</div>
+                    <div class="modal-sub">${escapeHtml(host)} · ${rules.length} 条规则</div>
+                </div>
+                <button class="btn tiny" data-editor-close="1">关闭</button>
+            </div>
+            <textarea id="rule-editor-text" spellcheck="false"></textarea>
+            <div class="modal-foot">
+                <span id="rule-editor-msg" class="status"></span>
+                <span class="spacer"></span>
+                ${hasOverride ? '<button class="btn" id="rule-editor-reset">还原内置</button>' : ''}
+                <button class="btn primary" id="rule-editor-save">保存</button>
+            </div>
+        </div>`;
+    document.body.appendChild(box);
+    box.querySelector('#rule-editor-text').value = JSON.stringify(rules, null, 2);
+
+    box.querySelector('.modal-mask').addEventListener('click', closeRuleEditor);
+    box.querySelector('[data-editor-close]').addEventListener('click', closeRuleEditor);
+
+    box.querySelector('#rule-editor-save').addEventListener('click', async () => {
+        const msg = box.querySelector('#rule-editor-msg');
+        let rulesIn;
+        try {
+            rulesIn = JSON.parse(box.querySelector('#rule-editor-text').value);
+            if (!Array.isArray(rulesIn) || !rulesIn.length) throw new Error('需要一个非空数组');
+            rulesIn.forEach((r, i) => {
+                if (!r || !r.url) throw new Error(`第 ${i + 1} 条缺少 url`);
+            });
+        } catch (e) {
+            msg.textContent = e.message;
+            msg.style.color = '#dc2626';
+            return;
+        }
+
+        await saveSitesConfig({
+            disabled: state.sitesCfg.disabled.filter((h) => h !== host),
+            removed: (state.sitesCfg.removed || []).filter((h) => h !== host),
+            custom: withHostRules(host, rulesIn),
+        });
+        closeRuleEditor();
+        render();
+        toast('已保存 ' + host);
+    });
+
+    const resetBtn = box.querySelector('#rule-editor-reset');
+    if (resetBtn) {
+        resetBtn.addEventListener('click', async () => {
+            await saveSitesConfig({
+                disabled: state.sitesCfg.disabled,
+                removed: (state.sitesCfg.removed || []).filter((h) => h !== host),
+                custom: state.sitesCfg.custom.filter((r) => ruleKey(r) !== host),
+            });
+            closeRuleEditor();
+            render();
+            toast('已还原内置规则');
+        });
+    }
 }
 
 async function saveSitesConfig(cfg) {
@@ -398,12 +531,6 @@ async function refreshInjection() {
     } catch (e) {
         setSiteStatus('后台未响应：' + e.message, true);
     }
-}
-
-/* ------------------------------ 数据 ------------------------------ */
-
-function memoryKeys() {
-    return Object.keys(state.all).filter((k) => k.indexOf(MEM_PREFIX) === 0).sort();
 }
 
 function renderData() {
@@ -454,7 +581,7 @@ async function importAll(file) {
         if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('格式不对');
         await chrome.storage.local.set(data);
         state.all = await chrome.storage.local.get(null);
-        state.sitesCfg = await loadSitesConfig();
+        state.sitesCfg = await loadSitesConfig(sites);
         await refreshInjection();
         render();
         toast('导入完成');
@@ -487,19 +614,27 @@ function bindEvents() {
         }
 
         if (e.target.id === 'add-site') {
-            const name = prompt('站点名称（唯一，用作启停标识）');
-            if (!name) return;
-            const url = prompt('该站点章节页的 URL 正则，例如 https?://www.example.com/\\d+/\\d+\\.html');
-            if (!url) return;
-            const custom = state.sitesCfg.custom.slice();
-            custom.push({
-                siteName: ensureUniqueName({ siteName: name }, (n) => custom.some((r) => r.siteName === n)),
-                url,
+            const host = normalizeKey(prompt('域名（主键，例如 example.com）') || '');
+            if (!host || host.indexOf('.') < 0) {
+                if (host) toast('域名格式不对', true);
+                return;
+            }
+            if (allGroups().some((g) => g.host === host)) {
+                toast('这个域名已经在列表里了，双击它即可编辑', true);
+                return;
+            }
+
+            await saveSitesConfig({
+                disabled: state.sitesCfg.disabled.filter((h) => h !== host),
+                removed: (state.sitesCfg.removed || []).filter((h) => h !== host),
+                custom: withHostRules(host, [{
+                    siteName: host,
+                    url: '^https?://(?:www\\.)?' + host.replace(/\./g, '\\.') + '/',
+                }]),
             });
-            await saveSitesConfig({ disabled: state.sitesCfg.disabled, custom, removed: state.sitesCfg.removed });
-            state.siteView = 'json';
             render();
-            toast('已添加，可在 JSON 视图里补全选择器');
+            openRuleEditor(host);
+            toast('已添加，可在弹窗里补全选择器');
             return;
         }
 
@@ -507,6 +642,12 @@ function bindEvents() {
             exportSites();
             return;
         }
+
+        if (e.target.id === 'import-sites') {
+            $('#import-sites-file').click();
+            return;
+        }
+
 
         const delBtn = e.target.closest('[data-del]');
         if (delBtn) {
@@ -565,7 +706,20 @@ function bindEvents() {
         }
     });
 
+    // 双击站点名打开该域名的规则 JSON
+    document.addEventListener('dblclick', (e) => {
+        const cell = e.target.closest('[data-edit]');
+        if (cell) openRuleEditor(cell.dataset.edit);
+    });
+
     document.addEventListener('change', async (e) => {
+        if (e.target.id === 'import-sites-file') {
+            const file = e.target.files && e.target.files[0];
+            if (file) await importSites(file);
+            e.target.value = '';
+            return;
+        }
+
         if (e.target.id === 'import-file') {
             const file = e.target.files && e.target.files[0];
             if (file) importAll(file);
@@ -636,7 +790,7 @@ function bindEvents() {
 
 async function init() {
     state.all = await chrome.storage.local.get(null);
-    state.sitesCfg = await loadSitesConfig();
+    state.sitesCfg = await loadSitesConfig(sites);
     render();
     bindEvents();
 }

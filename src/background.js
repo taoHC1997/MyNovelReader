@@ -7,13 +7,16 @@
  *  3. popup 的手动注入 / 打开链接请求。
  */
 import { sites } from './rules.js';
-import { SITES_KEY, loadSitesConfig, collectMatches, resolveRules, ruleHosts } from './sites.js';
+import {
+    SITES_KEY, loadSitesConfig, collectMatches, resolveRules,
+    groupByHost, normalizeKey,
+} from './sites.js';
 
 const SCRIPT_ID = 'mnr-reader';
 const CONTENT_FILE = 'reader.js';
 
 async function buildMatches() {
-    const cfg = await loadSitesConfig();
+    const cfg = await loadSitesConfig(sites);
     return collectMatches(resolveRules(sites, cfg));
 }
 
@@ -68,35 +71,34 @@ function queueRefresh() {
 async function enableSite(url) {
     let host = '';
     try {
-        host = new URL(url).hostname.replace(/^www\./, '');
+        host = normalizeKey(new URL(url).hostname);
     } catch (e) {
         return { ok: false, error: '无法解析当前网址' };
     }
     if (!host) return { ok: false, error: '无法解析当前网址' };
 
-    const cfg = await loadSitesConfig();
+    const cfg = await loadSitesConfig(sites);
+    const known = groupByHost(sites, cfg).find((g) => g.host === host);
 
-    const builtin = sites.find((r) => ruleHosts(r.url).some((h) => h.replace(/^www\./, '') === host));
-    if (builtin) {
-        cfg.disabled = cfg.disabled.filter((n) => n !== builtin.siteName);
-        // 之前删过的内置规则，重新启用时一并恢复
-        cfg.removed = (cfg.removed || []).filter((n) => n !== builtin.siteName);
+    // 内置或已存在的域名：取消停用与删除标记即可
+    if (known) {
+        cfg.disabled = cfg.disabled.filter((n) => n !== host);
+        cfg.removed = cfg.removed.filter((n) => n !== host);
         await chrome.storage.local.set({ [SITES_KEY]: cfg });
         await queueRefresh();
-        return { ok: true, siteName: builtin.siteName, action: 'enabled' };
+        return { ok: true, host, siteName: (known.builtin[0] || known.custom[0] || {}).siteName || host, action: 'enabled' };
     }
 
-    if ((cfg.custom || []).some((r) => r.siteName === host)) {
-        return { ok: true, siteName: host, action: 'exists' };
-    }
-
-    cfg.custom = (cfg.custom || []).concat([{
+    // 完全未知的域名：加一条最宽松的规则，正文交给自动识别
+    cfg.disabled = cfg.disabled.filter((n) => n !== host);
+    cfg.removed = cfg.removed.filter((n) => n !== host);
+    cfg.custom = cfg.custom.concat([{
         siteName: host,
         url: '^https?://(?:www\\.)?' + host.replace(/\./g, '\\.') + '/',
     }]);
     await chrome.storage.local.set({ [SITES_KEY]: cfg });
     await queueRefresh();
-    return { ok: true, siteName: host, action: 'added' };
+    return { ok: true, host, siteName: host, action: 'added' };
 }
 
 chrome.runtime.onInstalled.addListener(() => { queueRefresh(); });

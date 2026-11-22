@@ -11,16 +11,24 @@ export function emptySitesConfig() {
     return { disabled: [], custom: [], removed: [] };
 }
 
-export async function loadSitesConfig() {
+export async function loadSitesConfig(builtin) {
     try {
         const data = await chrome.storage.local.get(SITES_KEY);
         const cfg = data[SITES_KEY] || {};
-        return {
+        const raw = {
             disabled: Array.isArray(cfg.disabled) ? cfg.disabled : [],
             custom: Array.isArray(cfg.custom) ? cfg.custom : [],
             // 内置规则不能真的从代码里抹掉，删掉只是记在这里，列表与注入都跳过
             removed: Array.isArray(cfg.removed) ? cfg.removed : [],
         };
+        if (!builtin) return raw;
+
+        // 传了内置规则就把旧版按站点名存的配置迁移成域名主键，并写回一次
+        const migrated = migrateConfig(raw, builtin);
+        if (JSON.stringify(migrated) !== JSON.stringify(raw)) {
+            try { chrome.storage.local.set({ [SITES_KEY]: migrated }); } catch (e) { /* 忽略 */ }
+        }
+        return migrated;
     } catch (e) {
         return emptySitesConfig();
     }
@@ -97,45 +105,92 @@ export function collectMatches(rules) {
     return [...set];
 }
 
-/**
- * 合并内置规则与自定义规则：
- *  - 同名自定义规则覆盖内置规则（设置页里改一条内置规则时，存成同名的自定义版本）；
- *  - disabled 里的站点名整体跳过。
- */
-export function resolveRules(builtin, cfg) {
-    const disabled = new Set((cfg && cfg.disabled) || []);
-    const removed = new Set((cfg && cfg.removed) || []);
-    const custom = (cfg && cfg.custom) || [];
-    const customByName = new Map(custom.map((r) => [r.siteName, r]));
+/* ------------------------------ 域名主键 ------------------------------ */
 
-    const merged = [];
-    const seen = new Set();
-
-    builtin.forEach((rule) => {
-        if (!rule || !rule.siteName) return;
-        if (removed.has(rule.siteName)) return;
-        const override = customByName.get(rule.siteName);
-        const effective = override || rule;
-        if (disabled.has(effective.siteName)) return;
-        merged.push(effective);
-        seen.add(effective.siteName);
-    });
-
-    custom.forEach((rule) => {
-        if (!rule || !rule.siteName || seen.has(rule.siteName)) return;
-        if (disabled.has(rule.siteName)) return;
-        merged.push(rule);
-    });
-
-    return merged;
+/** 主键归一化：小写、去 www */
+export function normalizeKey(name) {
+    return String(name || '').trim().toLowerCase().replace(/^www\./, '');
 }
 
-/** 规则名用于启停开关，重名会串，这里保证唯一 */
-export function ensureUniqueName(rule, exists) {
-    let name = (rule.siteName || '').trim() || '未命名站点';
-    if (!exists(name)) return name;
+/**
+ * 规则的主键：取 url 里能抠出的第一个域名。
+ * 一个域名下可以有多条规则（起点新版/旧版结构不同），启停与删除都以域名为单位。
+ */
+export function ruleKey(rule) {
+    const hosts = ruleHosts(rule && rule.url);
+    return normalizeKey(hosts[0] || '');
+}
 
-    let i = 2;
-    while (exists(name + ' (' + i + ')')) i += 1;
-    return name + ' (' + i + ')';
+/**
+ * 按域名分组。
+ * custom 里的规则如果与某个内置域名相同，视为对该域名整组规则的覆盖。
+ */
+export function groupByHost(builtin, cfg) {
+    const disabled = new Set(((cfg && cfg.disabled) || []).map(normalizeKey));
+    const removed = new Set(((cfg && cfg.removed) || []).map(normalizeKey));
+    const groups = new Map();
+
+    const ensure = (host) => {
+        if (!groups.has(host)) {
+            groups.set(host, {
+                host,
+                builtin: [],
+                custom: [],
+                disabled: disabled.has(host),
+                removed: removed.has(host),
+            });
+        }
+        return groups.get(host);
+    };
+
+    (builtin || []).forEach((rule) => {
+        const host = ruleKey(rule);
+        if (!host) return;
+        ensure(host).builtin.push(rule);
+    });
+
+    ((cfg && cfg.custom) || []).forEach((rule) => {
+        const host = ruleKey(rule);
+        if (!host) return;
+        ensure(host).custom.push(rule);
+    });
+
+    return [...groups.values()];
+}
+
+/** 分组后实际生效的规则列表：被删/被停用跳过，有自定义覆盖则用自定义 */
+export function resolveRules(builtin, cfg) {
+    const out = [];
+    groupByHost(builtin, cfg).forEach((g) => {
+        if (g.removed || g.disabled) return;
+        (g.custom.length ? g.custom : g.builtin).forEach((r) => out.push(r));
+    });
+    return out;
+}
+
+/**
+ * 旧版本以 siteName 作主键，升级后统一成域名。
+ * 传入内置规则，把历史配置里的站点名映射到域名。
+ */
+export function migrateConfig(cfg, builtin) {
+    const nameToHost = new Map();
+    (builtin || []).forEach((rule) => {
+        if (rule && rule.siteName) nameToHost.set(rule.siteName, ruleKey(rule));
+    });
+
+    const fix = (list) => {
+        const out = new Set();
+        (list || []).forEach((item) => {
+            const mapped = nameToHost.get(item) || normalizeKey(item);
+            // 映射不到域名的旧站点名（规则已被删掉）直接丢弃，避免留下脏数据
+            if (mapped && mapped.indexOf('.') > -1) out.add(mapped);
+        });
+        return [...out];
+    };
+
+    return {
+        disabled: fix(cfg && cfg.disabled),
+        removed: fix(cfg && cfg.removed),
+        custom: ((cfg && cfg.custom) || []).slice(),
+    };
 }

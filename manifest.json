@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "My Novel Reader",
-  "version": "7.0.3",
+  "version": "7.1.0",
   "description": "小说阅读模式：统一阅读样式、去广告、段落整理、自动下一页。支持站点规则自定义。",
   "minimum_chrome_version": "109",
   "permissions": ["storage", "scripting", "tabs"],

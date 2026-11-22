@@ -4,8 +4,8 @@
 
 Chrome / Edge 扩展（Manifest V3），由同名的油猴脚本重构而来。原始单文件脚本归档在 `legacy/`。
 
-- 版本：7.0.3
-- 内置站点规则：173 条
+- 版本：7.1.0
+- 内置站点规则：169 条（167 个域名），另 5 个站点放在本地 `data/` 目录按需导入
 - 依赖：jQuery、Vue 本地打包，不加载任何外部脚本与字体
 
 ---
@@ -31,6 +31,7 @@ Chrome / Edge 扩展（Manifest V3），由同名的油猴脚本重构而来。�
 | 侧边栏 | 默认隐藏，点左侧蓝色细条或按 `c`；栏底有「« 隐藏侧边栏」 |
 | 设置 | 页面内快捷键 `s` 打开快捷面板，面板里「完整设置」跳扩展设置页 |
 | 新站点 | 工具栏图标 →「在当前站点启用」，会记住该站点并自动注入 |
+| 导入规则 | 设置页 →「站点规则」→「导入 JSON」，选 `data/` 下的文件 |
 
 阅读模式按站点记忆：某站进过一次，下次打开该站自动进入；点过退出则保持原网页。记忆可在设置页「数据」标签逐条清除。
 
@@ -55,7 +56,7 @@ src/
   reader.js            阅读器主体（4310 行，从油猴脚本 IIFE 体迁移）
   bridge.js            GM_* 适配层：GM 名字不变，实现换成 chrome.*
   shim.js              Underscore 最小实现 + keymaster 兼容按键
-  rules.js             173 条内置站点规则（纯数据）
+  rules.js             169 条内置站点规则（纯数据）
   sites.js             站点配置读写、正则→域名、内置+自定义合并
   templates.js         主样式 / 面板 HTML / 面板 CSS 模板
   settings-schema.js   25 个配置项的定义表，设置页据此渲染
@@ -66,6 +67,7 @@ src/
   pages/               设置页与弹窗的 HTML / CSS
 dist/                  构建产物，可直接加载（与源码一起提交）
 build/build.mjs        esbuild 构建脚本
+data/                  个人站点规则 JSON（.gitignore，需在设置页导入）
 legacy/                旧油猴脚本 6.5.8，仅存档
 ```
 
@@ -97,7 +99,7 @@ legacy/                旧油猴脚本 6.5.8，仅存档
 | 键 | 内容 |
 |---|---|
 | 各配置项（25 个扁平键） | `font_size`、`skin_name`、`hide_menu_list`… 定义见 `src/settings-schema.js` |
-| `sites_config` | `{ disabled: [], custom: [], removed: [] }`，站点规则的启停、自定义、删除记录 |
+| `sites_config` | `{ disabled: [], custom: [], removed: [] }`，以域名为主键的启停、自定义、删除记录 |
 | `reading_mode_by_site::<host>` | 该站点上次是否进入阅读模式，`true` / `false`，host 去掉 `www.` |
 
 设置页「数据」标签可整包导出/导入，用于换机迁移。
@@ -130,6 +132,16 @@ npm run build        # 产出 dist/
 - 加配置项 → `src/settings-schema.js` 加一行，再在 `reader.js` 里读同名键
 
 调试：设置页「行为」勾上「调试模式」，控制台会输出自动启动判断、规则匹配等日志。
+
+## 站点数据
+
+仓库里的规则只保留通用站点。个人常用的几个站（猪猪岛、SF 轻小说、78 小说网、速读谷）
+放在本地 `data/` 目录，该目录在 `.gitignore` 里，不进仓库。
+
+首次安装后到 `设置 → 站点规则 → 导入 JSON` 逐个导入即可，导入后会写进扩展存储，
+换机器时用「数据」标签的「导出全部配置」整体迁移。
+
+格式与操作细节见 [docs/site-rules.md](docs/site-rules.md)。
 
 ## 已知限制
 

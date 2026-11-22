@@ -1769,7 +1769,8 @@ window.jQuery = window.$ = $;
           return url;
       },
       isNextUrlTypeChanged: function(url) {
-          var nextUrlCompare = this.info.nextUrlCompare || Rule.nextUrlCompare;
+          // 自定义规则从 JSON 导入时这里是字符串，必须转成正则
+          var nextUrlCompare = toRE(this.info.nextUrlCompare || Rule.nextUrlCompare, 'i');
           return nextUrlCompare.test(this.prevUrl) && !nextUrlCompare.test(url);
       },
       checkNextUrl: function(url){
@@ -2598,6 +2599,12 @@ window.jQuery = window.$ = $;
               customRules = eval(Setting.customSiteinfo);
           } catch (e) {
               console.error('载入自定义站点配置错误', e);
+          }
+
+          // 扩展设置页里维护的站点规则（含从 data/ 导入的），优先于内置规则
+          var sitesCfg = GM_getValue('sites_config');
+          if (sitesCfg && Array.isArray(sitesCfg.custom) && sitesCfg.custom.length) {
+              customRules = (_.isArray(customRules) ? customRules : []).concat(sitesCfg.custom);
           }
 
           if (_.isArray(customRules)) {

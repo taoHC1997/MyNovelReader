@@ -1,7 +1,13 @@
 /**
- * 内置站点规则（178 条），字段含义见 src/parser.js 顶部注释。
- * 这是本项目最核心的资产：每条规则对应一个站点的正文/标题/导航结构。
- * 新增站点只需在此追加一条，重启扩展即生效。
+ * 内置站点规则（169 条，对应 167 个域名）。
+ *
+ * 字段含义见 docs/site-rules.md，那边有完整示例。
+ * 主键是域名：一个域名下允许多条规则（如起点旧版/新版结构不同），
+ * 启停与删除都以域名为单位。
+ *
+ * 猪猪岛、SF 轻小说、78 小说网、速读谷这几个站点不在这里，
+ * 它们的规则放在本地 data/ 目录（不入库），由设置页「导入 JSON」导入。
+ * 新增站点也可以直接在设置页里加，不必改这个文件。
  */
   export const sites = [
     // 详细版规则示例。注：该网站已无法访问。
@@ -550,11 +556,6 @@
             fakeStub.find("#content").find("center, b:contains('最快更新')").remove();
         }
     },
-    {siteName: "猪猪岛小说",
-        url: "^https?://www\\.zhuzhudao\\.(?:com|cc)/txt/",
-        titleReg: "(.*?)最新章节-(.*?)-",
-        contentReplace: /[“"”]?猪猪岛小说.*|<\/?a[^>]+>|w+\.zhuZhuDao\.com|看更新最快的.*/ig
-    },
     {siteName: "逸名文学屋",
         url: "^https?://(bbs\\.vyming|www\\.9imw)\\.com/novel-read-\\d+-\\d+\\.html",
         contentSelector: "#showcontent",
@@ -920,11 +921,6 @@
             /<p[^>]*>(&nbsp;){4}网<\/p>/gi
         ]
     },
-    {siteName: "SF 轻小说",
-        url: '^https?://book.sfacg.com/Novel/\\d+/\\d+/\\d+/',
-        titleReg: '(.*?)-(.*?)-.*',
-        contentSelector: '#ChapterBody',
-    },
     {siteName: "武林中文网",
         url: '^https?://www\\.50zw\\.(com|co|la)/book_\\d+/\\d+\\.html',
         bookTitleSelector: '.srcbox > a:last',
@@ -1129,23 +1125,6 @@
       contentReplace: [
           '--&gt;&gt;\\(第1/2页\\)，请点击下一页继续阅读。',
       ]
-    },
-    {siteName: "78小说网",
-        url: "^https?://www\\.78xs\\.com/article/\\d+/\\d+/\\d+.shtml$",
-        contentHandle: false,
-        titleReg: "(.*?) (?:正文 )?(.*) 78小说网",
-        indexSelector: "a:contains('目 录')",
-        prevSelector: "a:contains('上一章')",
-        nextSelector: "a:contains('下一章')",
-        contentSelector: "#content",
-        useiframe: true,
-        contentReplace: [
-            "//.*?78xs.*?//",
-            "\\(全文字小说更新最快\\)",
-        ],
-        contentPatch: function(fakeStub){
-            fakeStub.find('p.title').empty();                      // 去掉内容中带的章节标题
-        }
     },
     {siteName: "151看书网",
         url: "^https?://www\\.151kan\\.com/kan/.*\\.html",
@@ -2257,17 +2236,5 @@
         }
     },
 
-    {siteName: "速读谷",
-        url: /^https?:\/\/(?:www\.)?suduguu\.com\/\d+\/\d+(?:-\d+)?\.html/,
-        titleReg: /^(.*?)\s+(第[^-]*?章[^-]*)-/,
-        titlePos: 0,
-        bookTitleSelector: '.submenu h1 > a',
-        contentSelector: '.con',
-        nextSelector: ".prenext a:contains('下一页'), .prenext a:contains('下一章')",
-        prevSelector: ".prenext a:contains('上一页'), .prenext a:contains('上一章')",
-        indexSelector: ".prenext a:contains('目录')",
-        // 本站分页是 /4509600-2.html，通用规则不认 -数字 形式，会误判为末页
-        nextUrlCompare: /^https?:\/\/(?:www\.)?suduguu\.com\/\d+\/\d+(?:-\d+)?\.html/i,
-    },
 
   ];
