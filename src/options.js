@@ -7,6 +7,7 @@
 import { SECTIONS } from './settings-schema.js';
 import { sites } from './rules.js';
 import { SITES_KEY, loadSitesConfig, groupByHost, ruleKey, normalizeKey } from './sites.js';
+import { RULE_FIELDS } from './rule-fields.js';
 
 const MEM_PREFIX = 'reading_mode_by_site::';
 
@@ -229,7 +230,7 @@ function renderSites() {
                 <button class="btn tiny danger" data-del="${escapeHtml(g.host)}" title="删除这个域名的全部规则">删除</button>
             </div>`;
         }).join('')
-        : '<div class="empty">没有匹配的站点规则</div>';
+        : `<div class="empty">${state.search ? '没有匹配的站点规则' : '还没有任何站点规则。点上方「导入 JSON」，选 data/sites.json 导入即可。'}</div>`;
 
     const removedCount = (state.sitesCfg.removed || []).length;
 
@@ -434,80 +435,298 @@ async function importSites(file) {
 function closeRuleEditor() {
     const box = $('#rule-editor');
     if (box) box.remove();
+    state.editor = null;
 }
 
 function openRuleEditor(host) {
     const g = allGroups().find((x) => x.host === host);
     if (!g) return;
 
-    const rules = groupRules(g).map(serializeRule);
-    const hasOverride = g.custom.length > 0 && g.builtin.length > 0;
+    state.editor = {
+        host,
+        name: groupName(g),
+        rules: groupRules(g).map(serializeRule),
+        index: 0,
+        mode: 'form',
+        hasOverride: g.custom.length > 0 && g.builtin.length > 0,
+    };
+    renderRuleEditor();
+}
 
-    closeRuleEditor();
+/* ---------------- 表单渲染 ---------------- */
+
+function fieldHtml(f, value) {
+    const kind = f.type;
+    const cls = `rf${f.wide ? ' wide' : ''}`;
+    const hint = f.hint ? `<span class="rf-hint">${escapeHtml(f.hint)}</span>` : '';
+
+    if (kind === 'checkbox') {
+        // contentHandle 默认开启，其余勾选框默认关闭
+        const checked = f.key === 'contentHandle' ? value !== false : value === true;
+        return `<label class="${cls} check">
+            <input type="checkbox" data-field="${f.key}" data-kind="checkbox"${checked ? ' checked' : ''}>
+            <span class="rf-label">${escapeHtml(f.label)}${hint}</span>
+        </label>`;
+    }
+
+    let input;
+    if (kind === 'json' || kind === 'textarea') {
+        const text = value === undefined || value === null
+            ? ''
+            : (typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value));
+        input = `<textarea data-field="${f.key}" data-kind="${kind}" rows="3" spellcheck="false"
+            placeholder="${escapeHtml(f.ph || '')}">${escapeHtml(text)}</textarea>`;
+    } else if (kind === 'number') {
+        input = `<input type="number" data-field="${f.key}" data-kind="number"
+            value="${value === undefined || value === null ? '' : escapeHtml(value)}"
+            placeholder="${escapeHtml(f.ph || '')}">`;
+    } else {
+        input = `<input type="text" data-field="${f.key}" data-kind="text"
+            value="${value === undefined || value === null ? '' : escapeHtml(value)}"
+            placeholder="${escapeHtml(f.ph || '')}">`;
+    }
+
+    return `<label class="${cls}">
+        <span class="rf-label">${escapeHtml(f.label)}${hint}</span>
+        ${input}
+    </label>`;
+}
+
+function ruleFormHtml(rule) {
+    return RULE_FIELDS.map((g) => `
+        <section class="field-group">
+            <h3>${escapeHtml(g.group)}</h3>
+            <div class="field-grid">
+                ${g.fields.map((f) => fieldHtml(f, rule[f.key])).join('')}
+            </div>
+        </section>`).join('');
+}
+
+function renderRuleEditor() {
+    const ed = state.editor;
+    if (!ed) return;
+
+    closeRuleEditorOnly();
+
     const box = document.createElement('div');
     box.id = 'rule-editor';
+    const rule = ed.rules[ed.index] || {};
+    const multiple = ed.rules.length > 1;
+
     box.innerHTML = `
         <div class="modal-mask"></div>
-        <div class="modal">
+        <div class="modal wide">
             <div class="modal-head">
                 <div>
-                    <div class="modal-title">${escapeHtml(groupName(g))}</div>
-                    <div class="modal-sub">${escapeHtml(host)} · ${rules.length} 条规则</div>
+                    <div class="modal-title">${escapeHtml(ed.name)}</div>
+                    <div class="modal-sub">${escapeHtml(ed.host)} ·
+                        ${ed.rules.length} 条规则${multiple ? `，当前编辑第 ${ed.index + 1} 条` : ''}</div>
                 </div>
-                <button class="btn tiny" data-editor-close="1">关闭</button>
+                <div class="modal-tools">
+                    ${multiple ? `<select id="rule-index">${ed.rules.map((_, i) => (
+                        `<option value="${i}"${i === ed.index ? ' selected' : ''}>规则 ${i + 1}</option>`
+                    )).join('')}</select>` : ''}
+                    <button class="btn tiny" id="rule-add">新增规则</button>
+                    ${multiple ? '<button class="btn tiny danger" id="rule-remove">删除此条</button>' : ''}
+                    <button class="btn tiny" data-mode="form"${ed.mode === 'form' ? ' disabled' : ''}>表单</button>
+                    <button class="btn tiny" data-mode="json"${ed.mode === 'json' ? ' disabled' : ''}>JSON</button>
+                    <button class="btn tiny" data-editor-close="1">关闭</button>
+                </div>
             </div>
-            <textarea id="rule-editor-text" spellcheck="false"></textarea>
+            <div class="modal-body">
+                ${ed.mode === 'form'
+                    ? `<form id="rule-form" autocomplete="off">${ruleFormHtml(rule)}</form>`
+                    : `<textarea id="rule-json" class="tall" spellcheck="false">${escapeHtml(JSON.stringify(ed.rules, null, 2))}</textarea>`}
+            </div>
             <div class="modal-foot">
                 <span id="rule-editor-msg" class="status"></span>
                 <span class="spacer"></span>
-                ${hasOverride ? '<button class="btn" id="rule-editor-reset">还原内置</button>' : ''}
+                ${ed.hasOverride ? '<button class="btn" id="rule-editor-reset">还原内置</button>' : ''}
                 <button class="btn primary" id="rule-editor-save">保存</button>
             </div>
         </div>`;
+
     document.body.appendChild(box);
-    box.querySelector('#rule-editor-text').value = JSON.stringify(rules, null, 2);
 
     box.querySelector('.modal-mask').addEventListener('click', closeRuleEditor);
     box.querySelector('[data-editor-close]').addEventListener('click', closeRuleEditor);
 
-    box.querySelector('#rule-editor-save').addEventListener('click', async () => {
-        const msg = box.querySelector('#rule-editor-msg');
-        let rulesIn;
-        try {
-            rulesIn = JSON.parse(box.querySelector('#rule-editor-text').value);
-            if (!Array.isArray(rulesIn) || !rulesIn.length) throw new Error('需要一个非空数组');
-            rulesIn.forEach((r, i) => {
-                if (!r || !r.url) throw new Error(`第 ${i + 1} 条缺少 url`);
-            });
-        } catch (e) {
-            msg.textContent = e.message;
-            msg.style.color = '#dc2626';
-            return;
-        }
-
-        await saveSitesConfig({
-            disabled: state.sitesCfg.disabled.filter((h) => h !== host),
-            removed: (state.sitesCfg.removed || []).filter((h) => h !== host),
-            custom: withHostRules(host, rulesIn),
+    box.querySelectorAll('[data-mode]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            switchEditorMode(btn.dataset.mode);
         });
-        closeRuleEditor();
-        render();
-        toast('已保存 ' + host);
     });
+
+    const idxSelect = box.querySelector('#rule-index');
+    if (idxSelect) {
+        idxSelect.addEventListener('change', () => {
+            syncFormToState();
+            state.editor.index = parseInt(idxSelect.value, 10) || 0;
+            renderRuleEditor();
+        });
+    }
+
+    box.querySelector('#rule-add').addEventListener('click', () => {
+        syncFormToState();
+        state.editor.rules.push({});
+        state.editor.index = state.editor.rules.length - 1;
+        renderRuleEditor();
+        toast('已新增一条，填好 URL 正则再保存');
+    });
+
+    const removeBtn = box.querySelector('#rule-remove');
+    if (removeBtn) {
+        removeBtn.addEventListener('click', () => {
+            syncFormToState();
+            state.editor.rules.splice(state.editor.index, 1);
+            state.editor.index = Math.max(0, state.editor.index - 1);
+            renderRuleEditor();
+        });
+    }
+
+    box.querySelector('#rule-editor-save').addEventListener('click', saveRuleEditor);
 
     const resetBtn = box.querySelector('#rule-editor-reset');
     if (resetBtn) {
         resetBtn.addEventListener('click', async () => {
             await saveSitesConfig({
                 disabled: state.sitesCfg.disabled,
-                removed: (state.sitesCfg.removed || []).filter((h) => h !== host),
-                custom: state.sitesCfg.custom.filter((r) => ruleKey(r) !== host),
+                removed: (state.sitesCfg.removed || []).filter((h) => h !== state.editor.host),
+                custom: state.sitesCfg.custom.filter((r) => ruleKey(r) !== state.editor.host),
             });
             closeRuleEditor();
             render();
             toast('已还原内置规则');
         });
     }
+}
+
+/** 只移除 DOM，不清 state（切换模式/新增时用） */
+function closeRuleEditorOnly() {
+    const box = $('#rule-editor');
+    if (box) box.remove();
+}
+
+function switchEditorMode(mode) {
+    if (!state.editor || state.editor.mode === mode) return;
+    syncFormToState();
+    state.editor.mode = mode;
+    renderRuleEditor();
+}
+
+/* ---------------- 表单与状态互转 ---------------- */
+
+function parseLoose(raw) {
+    // 以 { 或 [ 开头才当 JSON，写在里面的格式错误要报出来，不静默转成字符串
+    if (!/^\s*[[{]/.test(raw)) return raw;
+    try {
+        return JSON.parse(raw);
+    } catch (e) {
+        throw new Error('JSON 格式不对：' + e.message);
+    }
+}
+
+/** 把当前表单内容写回 state.editor.rules[index] */
+function syncFormToState() {
+    const ed = state.editor;
+    if (!ed || ed.mode !== 'form') return;
+
+    const form = $('#rule-form');
+    if (!form) return;
+
+    const rule = {};
+    form.querySelectorAll('[data-field]').forEach((el) => {
+        const key = el.dataset.field;
+        const kind = el.dataset.kind;
+
+        if (kind === 'checkbox') {
+            if (key === 'contentHandle') {
+                if (!el.checked) rule[key] = false;
+            } else if (el.checked) {
+                rule[key] = true;
+            }
+            return;
+        }
+
+        const raw = String(el.value || '').trim();
+        if (!raw) return;
+
+        if (kind === 'number') {
+            const num = Number(raw);
+            if (!Number.isNaN(num)) rule[key] = num;
+            return;
+        }
+
+        if (kind === 'textarea') {
+            rule[key] = el.value;
+            return;
+        }
+
+        // text / json 都走宽松解析：选择器这类纯文本会原样保留
+        try {
+            rule[key] = parseLoose(raw);
+        } catch (e) {
+            rule[key] = raw;
+        }
+    });
+
+    ed.rules[ed.index] = rule;
+}
+
+function collectRules() {
+    const ed = state.editor;
+    if (!ed) return [];
+
+    if (ed.mode === 'json') {
+        const text = $('#rule-json') ? $('#rule-json').value : '[]';
+        const arr = JSON.parse(text);
+        if (!Array.isArray(arr)) throw new Error('需要一个规则数组');
+        return arr;
+    }
+
+    syncFormToState();
+    return ed.rules.slice();
+}
+
+async function saveRuleEditor() {
+    const msg = $('#rule-editor-msg');
+    const ed = state.editor;
+
+    let rules;
+    try {
+        rules = collectRules();
+    } catch (e) {
+        msg.textContent = e.message;
+        msg.style.color = '#dc2626';
+        return;
+    }
+
+    const valid = rules.filter((r) => r && String(r.url || '').trim());
+    if (!valid.length) {
+        msg.textContent = '至少要有一条带 URL 正则的规则';
+        msg.style.color = '#dc2626';
+        return;
+    }
+
+    const hosts = new Set([ed.host]);
+    valid.forEach((r) => {
+        const h = ruleKey(r);
+        if (h) hosts.add(h);
+    });
+
+    // 改过 URL 导致域名变化时，旧域名的自定义规则一并清掉
+    const custom = state.sitesCfg.custom.filter((r) => !hosts.has(ruleKey(r)));
+    valid.forEach((r) => custom.push(r));
+
+    await saveSitesConfig({
+        disabled: state.sitesCfg.disabled.filter((h) => !hosts.has(h)),
+        removed: (state.sitesCfg.removed || []).filter((h) => !hosts.has(h)),
+        custom,
+    });
+
+    closeRuleEditor();
+    render();
+    toast(`已保存 ${ed.host}`);
 }
 
 async function saveSitesConfig(cfg) {

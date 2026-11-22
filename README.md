@@ -4,8 +4,8 @@
 
 Chrome / Edge 扩展（Manifest V3），由同名的油猴脚本重构而来。原始单文件脚本归档在 `legacy/`。
 
-- 版本：7.1.0
-- 内置站点规则：169 条（167 个域名），另 5 个站点放在本地 `data/` 目录按需导入
+- 版本：7.2.0
+- 站点规则：不内置，全部由 `data/` 目录导入（仓库里不带站点数据）
 - 依赖：jQuery、Vue 本地打包，不加载任何外部脚本与字体
 
 ---
@@ -56,7 +56,7 @@ src/
   reader.js            阅读器主体（4310 行，从油猴脚本 IIFE 体迁移）
   bridge.js            GM_* 适配层：GM 名字不变，实现换成 chrome.*
   shim.js              Underscore 最小实现 + keymaster 兼容按键
-  rules.js             169 条内置站点规则（纯数据）
+  rules.js             内置规则占位（当前为空数组，规则全部来自导入）
   sites.js             站点配置读写、正则→域名、内置+自定义合并
   templates.js         主样式 / 面板 HTML / 面板 CSS 模板
   settings-schema.js   25 个配置项的定义表，设置页据此渲染
@@ -67,7 +67,7 @@ src/
   pages/               设置页与弹窗的 HTML / CSS
 dist/                  构建产物，可直接加载（与源码一起提交）
 build/build.mjs        esbuild 构建脚本
-data/                  个人站点规则 JSON（.gitignore，需在设置页导入）
+data/                  站点规则 JSON（.gitignore，需在设置页导入）
 legacy/                旧油猴脚本 6.5.8，仅存档
 ```
 
@@ -135,11 +135,18 @@ npm run build        # 产出 dist/
 
 ## 站点数据
 
-仓库里的规则只保留通用站点。个人常用的几个站（猪猪岛、SF 轻小说、78 小说网、速读谷）
-放在本地 `data/` 目录，该目录在 `.gitignore` 里，不进仓库。
+站点规则不再内置。所有规则都放在本地 `data/` 目录（`.gitignore`，不进仓库）：
 
-首次安装后到 `设置 → 站点规则 → 导入 JSON` 逐个导入即可，导入后会写进扩展存储，
+| 文件 | 内容 |
+|---|---|
+| `data/sites.json` | 常用站点：zhuzhudao.com、zhuzhudao.cc、book.sfacg.com、78xs.com、suduguu.com |
+| `data/legacy-builtin.json` | 原内置 169 条规则的备份，需要时导入 |
+
+装好扩展后到 `设置 → 站点规则 → 导入 JSON` 选文件导入。导入后写进扩展存储，
 换机器时用「数据」标签的「导出全部配置」整体迁移。
+
+注意 `legacy-builtin.json` 由代码导出，函数型钩子（`isVipChapter`、`startLaunch` 等）
+存不进 JSON，依赖它们的少数老站点导入后会退化。
 
 格式与操作细节见 [docs/site-rules.md](docs/site-rules.md)。
 
