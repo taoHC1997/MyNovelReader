@@ -117,6 +117,7 @@
   "indexSelector": "a:contains('目录')",
   "nextUrlCompare": "^https?://(?:www\\.)?example\\.com/book/\\d+/\\d+\\.html",
   "checkSection": false,
+  "sectionPattern": "\\/\\d+-\\d+$",
   "nDelay": 0,
   "useiframe": false,
 
@@ -196,7 +197,8 @@
 | `prevSelector` | string | 上一页链接 |
 | `indexSelector` | string | 目录链接，用于侧边栏标题跳转 |
 | `nextUrlCompare` | string（正则） | 判断「下一页链接类型是否变了」，防止把章末的「下一章」误当同一章的分页 |
-| `checkSection` | boolean | 分页章节标记，`/数字_数字.html` 这类地址会被当成一节处理 |
+| `checkSection` | boolean | 分页章节标记。开启后，分页地址会被当成同一章的续页合并，不新增侧栏条目 |
+| `sectionPattern` | string（正则） | 自定义分页地址特征。默认 `\/\d+_\d+\.html$`；像 `/1139/946695-2` 这种要写 `\/\d+-\d+$` |
 | `nDelay` | number（ms） | 请求下一页前的延迟 |
 | `useiframe` | boolean | 用 iframe 加载下一页，适合有防盗链或正文靠 JS 渲染的站 |
 
@@ -260,6 +262,15 @@
 - 一个域名有多条规则时，顶部有「规则 N」下拉可以切换，也能新增/删除单条
 - 需要直接改结构时切到右上角「JSON」
 - 内置规则被改过时，底部有「还原内置」
+
+**一章被拆成好几页，侧栏出现重复章节**
+
+站点分页地址不是 `/数字_数字.html` 时，默认规则认不出来，会把每页当成独立章节。
+开 `checkSection: true`，再用 `sectionPattern` 指定分页特征。例如笔趣阁的 `946695-2`：
+
+```json
+{ "checkSection": true, "sectionPattern": "\\/\\d+-\\d+$" }
+```
 
 **保存 JSON 报错**
 

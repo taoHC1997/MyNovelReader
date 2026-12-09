@@ -1775,7 +1775,9 @@ window.jQuery = window.$ = $;
       },
       checkNextUrl: function(url){
           if (this.info.checkSection) {
-              if (/\/\d+_\d+\.html$/.test(this.curPageUrl)) {
+              // 默认认 /数字_数字.html 的分页；站点可用 sectionPattern 指定自己的分页地址特征
+              var sectionRe = toRE(this.info.sectionPattern || /\/\d+_\d+\.html$/, 'i');
+              if (sectionRe.test(this.curPageUrl)) {
                   this.isSection = true;
                   if(url == this.indexUrl){
                       return false;
